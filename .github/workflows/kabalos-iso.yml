@@ -11,6 +11,9 @@ on:
   schedule:
     - cron: "17 4 * * 0"   # weekly fresh build (rolling release)
 
+permissions:
+  contents: write
+
 jobs:
   iso:
     runs-on: ubuntu-latest
@@ -40,3 +43,28 @@ jobs:
             out/SHA256SUMS
           compression-level: 0
           retention-days: 30
+
+      - name: Publish ISO as the "iso" release (stable download link)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd out
+          iso=$(ls kabalos-*.iso | head -n1)
+          cp "$iso" kabalos-latest-x86_64.iso
+          sha256sum kabalos-latest-x86_64.iso "$iso" > SHA256SUMS
+          size=$(stat -c %s kabalos-latest-x86_64.iso)
+          if [ "$size" -ge 2147483648 ]; then
+            echo "::error::ISO is $size bytes, over GitHub's 2 GiB release asset limit"; exit 1
+          fi
+          notes="Latest Kabalos OS live ISO ($iso), built $(date -u +%F) from ${GITHUB_SHA::7}. Check it with: sha256sum -c SHA256SUMS"
+          if ! gh release view iso >/dev/null 2>&1; then
+            gh release create iso --title "Kabalos OS (latest ISO)" --notes "$notes" --latest
+          else
+            gh release edit iso --notes "$notes" --latest
+          fi
+          # Upload first, then drop old dated ISOs, so the link never breaks.
+          gh release upload iso kabalos-latest-x86_64.iso SHA256SUMS --clobber
+          gh release view iso --json assets --jq '.assets[].name' | while read -r a; do
+            case "$a" in kabalos-latest-x86_64.iso|SHA256SUMS) ;; *) gh release delete-asset iso "$a" -y ;; esac
+          done
