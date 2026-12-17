@@ -1,0 +1,11 @@
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Target = usr/lib/modules/*/vmlinuz
+
+[Action]
+Description = Updating Kabalos OS boot entries...
+When = PostTransaction
+Exec = /usr/local/bin/kabalos-bootloader refresh

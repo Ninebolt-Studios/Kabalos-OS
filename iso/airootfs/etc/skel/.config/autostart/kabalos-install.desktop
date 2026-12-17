@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Install Kabalos OS
+Exec=/usr/local/bin/kabalos-launch-installer
+Icon=kabalos
+X-KDE-autostart-after=panel

@@ -1,0 +1,11 @@
+NAME="Kabalos OS"
+PRETTY_NAME="Kabalos OS"
+ID=kabalos
+ID_LIKE=arch
+BUILD_ID=rolling
+ANSI_COLOR="38;2;62;242;200"
+HOME_URL="https://github.com/Ninebolt-Studios/Kabalos-OS"
+DOCUMENTATION_URL="https://github.com/Ninebolt-Studios/Kabalos-OS/tree/main"
+SUPPORT_URL="https://github.com/Ninebolt-Studios/Kabalos-OS/issues"
+BUG_REPORT_URL="https://github.com/Ninebolt-Studios/Kabalos-OS/issues"
+LOGO=kabalos

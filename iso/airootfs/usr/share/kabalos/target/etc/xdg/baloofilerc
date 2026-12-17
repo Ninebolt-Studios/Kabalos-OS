@@ -1,0 +1,4 @@
+# KDE's file indexer can use hundreds of MB of RAM; off by default.
+# Turn it back on in System Settings > Search if you want file search.
+[Basic Settings]
+Indexing-Enabled=false

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for Kabalos OS updates every 6 hours
+
+[Timer]
+OnStartupSec=10min
+OnUnitActiveSec=6h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

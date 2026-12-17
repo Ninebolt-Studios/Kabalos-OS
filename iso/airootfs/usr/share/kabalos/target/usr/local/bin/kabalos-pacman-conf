@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Writes a pacman.conf that puts CPU-optimized repositories first.
+# Usage: kabalos-pacman-conf <znver4|v4|v3|generic|arch> > pacman.conf
+# "arch" means plain Arch Linux packages only.
+set -eu
+level=${1:-$(kabalos-cpu-level)}
+cachy=https://mirror.cachyos.org/repo
+
+case $level in
+    znver4) arch="x86_64 x86_64_v3 x86_64_v4"; sub=x86_64_v4; sfx=znver4 ;;
+    v4)     arch="x86_64 x86_64_v3 x86_64_v4"; sub=x86_64_v4; sfx=v4 ;;
+    v3)     arch="x86_64 x86_64_v3";           sub=x86_64_v3; sfx=v3 ;;
+    *)      arch="x86_64";                     sub="";        sfx="" ;;
+esac
+
+cat <<CONF
+# Kabalos OS pacman configuration (optimization level: $level)
+# Regenerate with: sudo kabalos-pacman-conf <level> | sudo tee /etc/pacman.conf
+
+[options]
+HoldPkg     = pacman glibc
+Architecture = $arch
+CheckSpace
+Color
+ILoveCandy
+VerbosePkgLists
+ParallelDownloads = 10
+DownloadUser = alpm
+SigLevel    = Required DatabaseOptional
+LocalFileSigLevel = Optional
+
+CONF
+
+if [[ $level != arch ]]; then
+    if [[ -n $sfx ]]; then
+        for r in "cachyos-$sfx" "cachyos-core-$sfx" "cachyos-extra-$sfx"; do
+            printf '[%s]\nServer = %s/%s/$repo\n\n' "$r" "$cachy" "$sub"
+        done
+    fi
+    printf '[cachyos]\nServer = %s/$arch/$repo\n\n' "$cachy"
+fi
+
+cat <<'CONF'
+[core]
+Include = /etc/pacman.d/mirrorlist
+
+[extra]
+Include = /etc/pacman.d/mirrorlist
+
+[multilib]
+Include = /etc/pacman.d/mirrorlist
+CONF

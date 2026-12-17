@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Runs inside the freshly installed system (chroot), after the desktop and
+# kernel are installed. Detects your GPU and machine, installs drivers and
+# turns services on.
+set -uo pipefail
+log() { echo "[kabalos-postinstall] $*"; }
+has() { pacman -Q "$1" &>/dev/null; }
+try_install() { pacman -S --needed --noconfirm "$@" || log "warning: could not install: $*"; }
+
+# ---------------- GPU drivers ----------------
+gpus=$(lspci -nn | grep -Ei 'vga|3d controller|display controller' || true)
+log "graphics: ${gpus:-none found}"
+rebuild_initramfs=0
+
+if grep -qi '\[10de:' <<<"$gpus"; then
+    # NVIDIA device IDs from 0x1e00 up are Turing (GTX 16 / RTX 20) or newer,
+    # which the open kernel modules support.
+    ids=$(grep -oiE '\[10de:[0-9a-f]{4}\]' <<<"$gpus" | cut -c7-10)
+    newest=$(for i in $ids; do printf '%d\n' "0x$i"; done | sort -n | tail -n1)
+    if (( newest >= 0x1e00 )); then
+        headers=()
+        for k in /usr/lib/modules/*/pkgbase; do headers+=("$(cat "$k")-headers"); done
+        try_install "${headers[@]}" nvidia-open-dkms nvidia-utils lib32-nvidia-utils nvidia-settings libva-nvidia-driver
+        # keep nouveau out of the early boot image
+        sed -i -E 's/^(HOOKS=.*) kms /\1 /' /etc/mkinitcpio.conf
+        systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service 2>/dev/null || true
+        rebuild_initramfs=1
+    else
+        log "older NVIDIA card: using the open-source nouveau driver"
+        try_install mesa lib32-mesa vulkan-nouveau
+    fi
+fi
+if grep -qiE '\[(1002|1022):' <<<"$gpus"; then
+    try_install mesa lib32-mesa vulkan-radeon lib32-vulkan-radeon
+fi
+if grep -qi '\[8086:' <<<"$gpus"; then
+    try_install mesa lib32-mesa vulkan-intel lib32-vulkan-intel intel-media-driver
+fi
+
+# ---------------- virtual machines ----------------
+case $(systemd-detect-virt 2>/dev/null || true) in
+    kvm|qemu) try_install qemu-guest-agent spice-vdagent; systemctl enable qemu-guest-agent ;;
+    oracle)   try_install virtualbox-guest-utils; systemctl enable vboxservice ;;
+    vmware)   try_install open-vm-tools; systemctl enable vmtoolsd vmware-vmblock-fuse ;;
+    microsoft) try_install hyperv; systemctl enable hv_kvp_daemon hv_vss_daemon ;;
+esac
+
+# ---------------- services ----------------
+enable() { systemctl enable "$@" 2>/dev/null && log "enabled $*" || true; }
+enable NetworkManager.service
+enable fstrim.timer
+enable systemd-timesyncd.service
+enable systemd-oomd.service
+has ananicy-cpp && enable ananicy-cpp.service
+has bluez && enable bluetooth.service
+has power-profiles-daemon && enable power-profiles-daemon.service
+has cups && enable cups.socket
+has pacman-contrib && enable paccache.timer
+
+# display manager: whichever the chosen desktop brought along
+for dm in gdm cosmic-greeter sddm lightdm ly; do
+    if has "$dm"; then
+        [[ $dm == ly ]] && dm=ly@tty2
+        enable "$dm.service"
+        break
+    fi
+done
+if has lightdm; then
+    if has lightdm-slick-greeter; then greeter=lightdm-slick-greeter; else greeter=lightdm-gtk-greeter; fi
+    sed -i "s/^#\?greeter-session=.*/greeter-session=$greeter/" /etc/lightdm/lightdm.conf
+fi
+
+# ---------------- branding ----------------
+install -m644 /etc/kabalos/os-release /etc/os-release
+
+if (( rebuild_initramfs )); then mkinitcpio -P; fi
+
+# make sure the machine can boot even if no boot loader was chosen
+/usr/local/bin/kabalos-bootloader ensure
+exit 0

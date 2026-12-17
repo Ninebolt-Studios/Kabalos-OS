@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# Installs and configures the boot loader picked in the installer.
+#   kabalos-bootloader install <grub|systemd-boot|limine|refind>
+#   kabalos-bootloader refresh   # rewrite boot entries (run by a pacman hook)
+#   kabalos-bootloader ensure    # install GRUB if nothing was installed
+set -euo pipefail
+STATE=/etc/kabalos/bootloader
+log() { echo "[kabalos-bootloader] $*"; }
+
+uefi() { [[ -d /sys/firmware/efi ]]; }
+
+esp_path() {
+    for p in /boot /efi /boot/efi; do
+        [[ $(findmnt -no FSTYPE "$p" 2>/dev/null) == vfat ]] && { echo "$p"; return; }
+    done
+    return 1
+}
+
+crypt_opt() {   # cryptdevice= for an encrypted root, or nothing
+    local src name dev luks
+    src=$(findmnt -no SOURCE /); src=${src%%[*}
+    [[ $src == /dev/mapper/* ]] || return 0
+    name=${src#/dev/mapper/}
+    dev=$(cryptsetup status "$name" | awk '/device:/{print $2}')
+    luks=$(blkid -s UUID -o value "$dev")
+    echo "cryptdevice=UUID=$luks:$name"
+}
+
+# zswap off: zram already compresses swap in RAM, both at once waste memory
+COMMON_OPTS="nowatchdog zswap.enabled=0 loglevel=3 quiet"
+
+kernel_cmdline() {
+    local opts fsroot
+    opts="$(crypt_opt) root=UUID=$(findmnt -no UUID /) rw"
+    fsroot=$(findmnt -no FSROOT /)
+    if [[ $(findmnt -no FSTYPE /) == btrfs && $fsroot != / ]]; then opts+=" rootflags=subvol=${fsroot#/}"; fi
+    echo "${opts# } $COMMON_OPTS"
+}
+
+kernels() {   # names like linux-cachyos, linux-zen
+    local f
+    for f in /boot/vmlinuz-*; do [[ -e $f ]] && echo "${f#/boot/vmlinuz-}"; done
+}
+
+# microcode is needed as a separate initrd only if mkinitcpio does not embed it
+ucode_images() {
+    grep -Eq '^HOOKS=.*\bmicrocode\b' /etc/mkinitcpio.conf 2>/dev/null && return 0
+    local u
+    for u in amd-ucode.img intel-ucode.img; do [[ -e /boot/$u ]] && echo "$u"; done
+}
+
+disk_of() { echo "/dev/$(lsblk -no PKNAME "$1" | head -n1)"; }
+part_of() { cat "/sys/class/block/$(basename "$(readlink -f "$1")")/partition"; }
+
+fallback_efi() {   # firmware fallback path, only if nothing else owns it
+    local esp=$1 file=$2
+    if [[ ! -e $esp/EFI/BOOT/BOOTX64.EFI ]]; then
+        install -Dm644 "$file" "$esp/EFI/BOOT/BOOTX64.EFI"
+    fi
+}
+
+efi_entry() {   # label loader-path-on-esp
+    local esp src
+    esp=$(esp_path); src=$(findmnt -no SOURCE "$esp")
+    efibootmgr --create --disk "$(disk_of "$src")" --part "$(part_of "$src")" \
+        --label "$1" --loader "$2" >/dev/null || log "warning: could not add UEFI boot entry"
+}
+
+need() { pacman -S --needed --noconfirm "$@"; }
+
+# ---------------- GRUB ----------------
+grub_configure() {
+    # grub-mkconfig adds root= and the btrfs subvolume itself
+    sed -i \
+        -e "s|^#\?GRUB_DISTRIBUTOR=.*|GRUB_DISTRIBUTOR=\"Kabalos\"|" \
+        -e "s|^#\?GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$COMMON_OPTS\"|" \
+        -e "s|^#\?GRUB_CMDLINE_LINUX=.*|GRUB_CMDLINE_LINUX=\"$(crypt_opt)\"|" \
+        -e "s|^#\?GRUB_DISABLE_OS_PROBER=.*|GRUB_DISABLE_OS_PROBER=false|" \
+        /etc/default/grub
+    if [[ -n $(crypt_opt) ]] && ! uefi; then
+        sed -i 's|^#\?GRUB_ENABLE_CRYPTODISK=.*|GRUB_ENABLE_CRYPTODISK=y|' /etc/default/grub
+    fi
+    grub-mkconfig -o /boot/grub/grub.cfg
+}
+
+grub_install() {
+    need grub os-prober
+    if uefi; then
+        need efibootmgr
+        local esp; esp=$(esp_path)
+        grub-install --target=x86_64-efi --efi-directory="$esp" --bootloader-id=Kabalos --recheck
+        fallback_efi "$esp" "$esp/EFI/Kabalos/grubx64.efi"
+    else
+        local src; src=$(findmnt -no SOURCE /); src=${src%%[*}
+        [[ $src == /dev/mapper/* ]] && src=$(cryptsetup status "${src#/dev/mapper/}" | awk '/device:/{print $2}')
+        grub-install --target=i386-pc --recheck "$(disk_of "$src")"
+    fi
+    grub_configure
+}
+
+# ------------- systemd-boot -----------
+sdboot_entries() {
+    local esp opts k u; esp=$(esp_path); opts=$(kernel_cmdline)
+    mkdir -p "$esp/loader/entries"
+    rm -f "$esp"/loader/entries/kabalos-*.conf
+    for k in $(kernels); do
+        {
+            echo "title   Kabalos OS ($k)"
+            echo "linux   /vmlinuz-$k"
+            for u in $(ucode_images); do echo "initrd  /$u"; done
+            echo "initrd  /initramfs-$k.img"
+            echo "options $opts"
+        } > "$esp/loader/entries/kabalos-$k.conf"
+        if [[ -e /boot/initramfs-$k-fallback.img ]]; then
+            sed -e "s|(\($k\))|(\1, fallback)|" -e "s|initramfs-$k.img|initramfs-$k-fallback.img|" \
+                "$esp/loader/entries/kabalos-$k.conf" > "$esp/loader/entries/kabalos-$k-fallback.conf"
+        fi
+    done
+    printf 'default kabalos-%s.conf\ntimeout 3\nconsole-mode max\neditor no\n' "$(kernels | head -n1)" \
+        > "$esp/loader/loader.conf"
+}
+
+sdboot_install() {
+    uefi || { log "systemd-boot needs UEFI; using GRUB instead"; grub_install; echo grub > "$STATE"; return; }
+    [[ $(esp_path) == /boot ]] || { log "systemd-boot needs the EFI partition on /boot; using GRUB"; grub_install; echo grub > "$STATE"; return; }
+    bootctl install --esp-path=/boot
+    systemctl enable systemd-boot-update.service || true
+    sdboot_entries
+}
+
+# ---------------- Limine --------------
+limine_entries() {
+    local opts k u conf=/boot/limine.conf; opts=$(kernel_cmdline)
+    {
+        echo "timeout: 3"
+        echo "remember_last_entry: yes"
+        echo "interface_branding: Kabalos OS"
+        echo "interface_branding_colour: 6"
+        echo
+        for k in $(kernels); do
+            echo "/Kabalos OS ($k)"
+            echo "    protocol: linux"
+            echo "    path: boot():/vmlinuz-$k"
+            echo "    cmdline: $opts"
+            for u in $(ucode_images); do echo "    module_path: boot():/$u"; done
+            echo "    module_path: boot():/initramfs-$k.img"
+            echo
+        done
+    } > "$conf"
+}
+
+limine_install() {
+    # Limine reads FAT only, so kernels must live on the EFI partition (/boot)
+    if ! uefi || [[ $(esp_path || true) != /boot ]]; then
+        log "Limine here needs UEFI with the EFI partition on /boot; using GRUB"; grub_install; echo grub > "$STATE"; return
+    fi
+    need limine efibootmgr
+    install -Dm644 /usr/share/limine/BOOTX64.EFI /boot/EFI/limine/BOOTX64.EFI
+    fallback_efi /boot /usr/share/limine/BOOTX64.EFI
+    efi_entry "Kabalos OS (Limine)" '\EFI\limine\BOOTX64.EFI'
+    limine_entries
+}
+
+# ---------------- rEFInd --------------
+refind_entries() {
+    local opts; opts=$(kernel_cmdline)
+    printf '"Boot Kabalos OS"  "%s"\n"Boot to terminal"  "%s systemd.unit=multi-user.target"\n' "$opts" "$opts" \
+        > /boot/refind_linux.conf
+}
+
+refind_install() {
+    uefi || { log "rEFInd needs UEFI; using GRUB instead"; grub_install; echo grub > "$STATE"; return; }
+    need refind efibootmgr
+    refind-install
+    refind_entries
+}
+
+case ${1:-} in
+    install)
+        mkdir -p "$(dirname "$STATE")"
+        choice=${2:-grub}
+        echo "$choice" > "$STATE"
+        case $choice in
+            grub) grub_install ;;
+            systemd-boot) sdboot_install ;;
+            limine) limine_install ;;
+            refind) refind_install ;;
+            *) log "unknown boot loader '$choice'"; exit 1 ;;
+        esac
+        log "installed $(cat "$STATE")" ;;
+    refresh)
+        [[ -s $STATE ]] || exit 0
+        case $(cat "$STATE") in
+            grub) grub-mkconfig -o /boot/grub/grub.cfg ;;
+            systemd-boot) sdboot_entries ;;
+            limine) limine_entries ;;
+            refind) refind_entries ;;
+        esac ;;
+    ensure)
+        [[ -s $STATE ]] || { log "no boot loader was installed; installing GRUB"; "$0" install grub; } ;;
+    *) echo "usage: $0 install <grub|systemd-boot|limine|refind> | refresh | ensure"; exit 1 ;;
+esac

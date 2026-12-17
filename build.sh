@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Builds the Kabalos OS ISO. Run as root on Arch Linux (or in an
+# archlinux container started with --privileged):
+#
+#   sudo ./build.sh
+#
+# Output: out/kabalos-YYYY.MM.DD-x86_64.iso
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+WORK=${WORK:-/var/tmp/kabalos-work}
+OUT=${OUT:-$HERE/out}
+CACHYOS_KEY=F3B607488DB35A47
+AUR_PACKAGES=(ckbcomp calamares)
+
+log() { printf '\e[1;36m==> %s\e[0m\n' "$*"; }
+[[ $EUID -eq 0 ]] || { echo "Run as root."; exit 1; }
+[[ -f /etc/arch-release ]] || { echo "Run on Arch Linux (or in an archlinux container)."; exit 1; }
+
+log "Installing build tools"
+pacman -Syu --noconfirm --needed archiso base-devel git librsvg
+
+log "Trusting the CachyOS signing key"
+pacman-key --init
+pacman-key --recv-keys "$CACHYOS_KEY" --keyserver hkps://keyserver.ubuntu.com
+pacman-key --lsign-key "$CACHYOS_KEY"
+
+rm -rf "$WORK"
+mkdir -p "$WORK/localrepo" "$WORK/aur" "$OUT"
+
+# ---------------------------------------------------------------- AUR
+log "Building installer packages from the AUR: ${AUR_PACKAGES[*]}"
+id builder &>/dev/null || useradd -m builder
+echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/99-builder
+chown builder: "$WORK/aur"
+for pkg in "${AUR_PACKAGES[@]}"; do
+    sudo -u builder git clone --depth 1 "https://aur.archlinux.org/$pkg.git" "$WORK/aur/$pkg"
+    ( cd "$WORK/aur/$pkg" && sudo -u builder makepkg -si --noconfirm --needed --skippgpcheck )
+    cp "$WORK/aur/$pkg"/*.pkg.tar.zst "$WORK/localrepo/"
+done
+repo-add "$WORK/localrepo/kabalos-local.db.tar.gz" "$WORK/localrepo/"*.pkg.tar.zst
+
+# ------------------------------------------------------------ profile
+log "Assembling the archiso profile"
+P=$WORK/profile
+cp -r /usr/share/archiso/configs/releng "$P"
+
+# drop releng's console-only live setup (networkd/iwd, root autologin, ...)
+find "$P/airootfs/etc/systemd/system" -type l -delete
+rm -rf "$P/airootfs/etc/systemd/network" "$P/airootfs/etc/systemd/system/getty@tty1.service.d" \
+       "$P/airootfs/etc/motd" "$P/airootfs/root/.automated_script.sh"
+
+# our files on top
+cp -r "$HERE/iso/airootfs/." "$P/airootfs/"
+cp "$HERE/iso/packages.x86_64" "$P/packages.x86_64"
+# the live system gets the same tuning as installed systems
+( cd "$HERE/iso/airootfs/usr/share/kabalos/target" && \
+  find . -type f ! -path './etc/pacman.d/*' ! -name 'kabalos-update*' -exec cp -a --parents {} "$P/airootfs/" \; )
+
+# branding images
+B=$P/airootfs/etc/calamares/branding/kabalos
+rsvg-convert -w 256 -h 256 "$HERE/branding/logo.svg" -o "$B/logo.png"
+rsvg-convert -w 512 -h 512 "$HERE/branding/logo.svg" -o "$B/welcome.png"
+for s in 48 64 128 256; do
+    install -d "$P/airootfs/usr/share/icons/hicolor/${s}x${s}/apps"
+    rsvg-convert -w $s -h $s "$HERE/branding/logo.svg" -o "$P/airootfs/usr/share/icons/hicolor/${s}x${s}/apps/kabalos.png"
+done
+install -Dm644 "$HERE/branding/logo.svg" "$P/airootfs/usr/share/icons/hicolor/scalable/apps/kabalos.svg"
+
+# enabled services in the live system
+W=$P/airootfs/etc/systemd/system
+mkdir -p "$W/multi-user.target.wants"
+ln -sf /usr/lib/systemd/system/NetworkManager.service "$W/multi-user.target.wants/NetworkManager.service"
+ln -sf /etc/systemd/system/pacman-init.service "$W/multi-user.target.wants/pacman-init.service"
+ln -sf /etc/systemd/system/kabalos-live-setup.service "$W/multi-user.target.wants/kabalos-live-setup.service"
+ln -sf /usr/lib/systemd/system/sddm.service "$W/display-manager.service"
+ln -sf /usr/lib/systemd/system/bluetooth.service "$W/multi-user.target.wants/bluetooth.service"
+
+# repositories used to build the ISO: Arch + multilib + CachyOS (generic) + our AUR builds
+cat >> "$P/pacman.conf" <<CONF
+
+[multilib]
+Include = /etc/pacman.d/mirrorlist
+
+[cachyos]
+Server = https://mirror.cachyos.org/repo/\$arch/\$repo
+
+[kabalos-local]
+SigLevel = Optional TrustAll
+Server = file://$WORK/localrepo
+CONF
+
+# names, labels and boot menu text
+sed -i \
+    -e 's/^iso_name=.*/iso_name="kabalos"/' \
+    -e 's/^iso_label=.*/iso_label="KABALOS_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"/' \
+    -e 's/^iso_publisher=.*/iso_publisher="Kabalos OS <https:\/\/github.com\/Ninebolt-Studios\/Kabalos-OS>"/' \
+    -e 's/^iso_application=.*/iso_application="Kabalos OS Live\/Install medium"/' \
+    "$P/profiledef.sh"
+grep -rl "Arch Linux" "$P/efiboot" "$P/syslinux" "$P/grub" 2>/dev/null | xargs -r sed -i 's/Arch Linux/Kabalos OS/g'
+
+# executable files keep their mode (mkarchiso resets permissions otherwise)
+{
+    echo 'file_permissions+=('
+    ( cd "$P/airootfs" && find usr/local/bin usr/share/kabalos -type f -perm -u+x -printf '  ["/%p"]="0:0:755"\n' )
+    echo '  ["/etc/skel/Desktop/kabalos-install.desktop"]="0:0:755"'
+    echo ')'
+} >> "$P/profiledef.sh"
+
+# ---------------------------------------------------------------- ISO
+log "Building the ISO (this takes a while)"
+mkarchiso -v -w "$WORK/build" -o "$OUT" "$P"
+( cd "$OUT" && sha256sum kabalos-*.iso > SHA256SUMS )
+log "Done: $(ls "$OUT"/kabalos-*.iso)"

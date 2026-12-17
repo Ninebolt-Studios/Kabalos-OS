@@ -1,0 +1,10 @@
+[Trigger]
+Type = Package
+Operation = Install
+Operation = Upgrade
+Target = filesystem
+
+[Action]
+Description = Restoring Kabalos OS os-release...
+When = PostTransaction
+Exec = /usr/bin/install -m644 /etc/kabalos/os-release /etc/os-release

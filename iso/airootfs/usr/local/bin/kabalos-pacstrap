@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Called by the installer from the live system: installs the Kabalos OS base
+# into the target disk mounted at $1, using the repositories optimized for
+# this CPU.
+set -euo pipefail
+ROOT=${1:?target root}
+log() { echo "[kabalos-pacstrap] $*"; }
+
+# 1. Fastest Arch mirrors
+log "ranking mirrors..."
+if ! reflector --protocol https --latest 25 --sort rate --fastest 10 \
+        --connection-timeout 3 --download-timeout 5 --save /etc/pacman.d/mirrorlist; then
+    echo 'Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch' > /etc/pacman.d/mirrorlist
+fi
+
+# 2. Pick repositories for this CPU, falling back if they are unreachable
+conf=$(mktemp)
+level=$(kabalos-cpu-level)
+for try in "$level" v3 generic arch; do
+    kabalos-pacman-conf "$try" > "$conf"
+    if pacman --config "$conf" -Sy &>/dev/null; then level=$try; break; fi
+    log "repositories for '$try' unavailable, trying the next level"
+done
+log "CPU optimization level: $level"
+
+# 3. Base system
+base=(
+    base base-devel linux-firmware sof-firmware amd-ucode intel-ucode mkinitcpio
+    btrfs-progs dosfstools e2fsprogs xfsprogs f2fs-tools exfatprogs ntfs-3g cryptsetup lvm2
+    networkmanager sudo nano vim git man-db man-pages bash-completion pciutils usbutils
+    efibootmgr reflector zram-generator power-profiles-daemon pacman-contrib
+    libnotify bluez bluez-utils fastfetch htop wget curl rsync openssh smartmontools xdg-utils
+)
+[[ $level != arch ]] && base+=(cachyos-keyring)
+
+log "installing base system..."
+pacstrap -C "$conf" "$ROOT" "${base[@]}"
+
+# 4. Configuration
+install -Dm644 "$conf" "$ROOT/etc/pacman.conf"
+install -Dm644 /etc/pacman.d/mirrorlist "$ROOT/etc/pacman.d/mirrorlist"
+echo "$level" > /tmp/kabalos-level
+cp -a /usr/share/kabalos/target/. "$ROOT/"
+chmod 755 "$ROOT"/usr/local/bin/kabalos-*
+mkdir -p "$ROOT/etc/kabalos"
+
+arch-chroot "$ROOT" pacman-key --init
+arch-chroot "$ROOT" pacman-key --populate archlinux $([[ $level != arch ]] && echo cachyos)
+
+# 5. Extras that only exist in the CachyOS repos: nice to have, never fatal
+if [[ $level != arch ]]; then
+    arch-chroot "$ROOT" pacman -S --needed --noconfirm ananicy-cpp cachyos-ananicy-rules paru \
+        || log "warning: optional CachyOS extras could not be installed"
+fi
+log "done"

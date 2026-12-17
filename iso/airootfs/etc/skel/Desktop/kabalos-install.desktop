@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Install Kabalos OS
+GenericName=System Installer
+Comment=Install Kabalos OS to your computer
+Exec=/usr/local/bin/kabalos-launch-installer
+Icon=kabalos
+Terminal=false
+Categories=System;

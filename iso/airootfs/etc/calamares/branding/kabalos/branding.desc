@@ -1,0 +1,35 @@
+---
+componentName: kabalos
+welcomeStyleCalamares: false
+welcomeExpandingLogo: true
+windowExpanding: normal
+windowSize: 1100px,700px
+windowPlacement: center
+sidebar: widget
+navigation: widget
+
+strings:
+    productName:         "Kabalos OS"
+    shortProductName:    "Kabalos OS"
+    version:             "rolling"
+    shortVersion:        "rolling"
+    versionedName:       "Kabalos OS"
+    shortVersionedName:  "Kabalos OS"
+    bootloaderEntryName: "Kabalos OS"
+    productUrl:          "https://github.com/Ninebolt-Studios/Kabalos-OS"
+    supportUrl:          "https://github.com/Ninebolt-Studios/Kabalos-OS/issues"
+    knownIssuesUrl:      "https://github.com/Ninebolt-Studios/Kabalos-OS/issues"
+
+images:
+    productLogo:    "logo.png"
+    productIcon:    "logo.png"
+    productWelcome: "welcome.png"
+
+slideshow: "show.qml"
+slideshowAPI: 2
+
+style:
+    SidebarBackground:        "#0a1215"
+    SidebarText:              "#cfe9e4"
+    SidebarTextCurrent:       "#0a1215"
+    SidebarBackgroundCurrent: "#3ef2c8"

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Update Kabalos OS
+GenericName=System Update
+Comment=Update system packages, AUR packages and Flatpak apps
+Exec=kabalos-update
+Icon=system-software-update
+Terminal=true
+Categories=System;
+Keywords=update;upgrade;pacman;aur;flatpak;

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Starts Calamares as root while keeping the live desktop session.
+exec sudo -E env QT_QPA_PLATFORM="wayland;xcb" calamares -d "$@" 2>&1 | tee /tmp/kabalos-installer.log

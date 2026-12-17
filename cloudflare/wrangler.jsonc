@@ -1,0 +1,8 @@
+{
+  // Kabalos OS website on Cloudflare Workers.
+  // Build first: node cloudflare/build-worker.mjs
+  "name": "kabalos-os",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true
+}

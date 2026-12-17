@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Prints the best package optimization level for this CPU:
+#   znver4  - AMD Zen 4 / Zen 5 (packages built for that exact core)
+#   v4      - x86-64-v4 (AVX-512)
+#   v3      - x86-64-v3 (AVX2, most CPUs since ~2015)
+#   generic - anything older
+# Override by writing a level to /etc/kabalos/repo-level.
+set -u
+if [[ -s /etc/kabalos/repo-level ]]; then cat /etc/kabalos/repo-level; exit 0; fi
+
+help=""
+for ld in /lib64/ld-linux-x86-64.so.2 /usr/lib/ld-linux-x86-64.so.2 /lib/ld-linux-x86-64.so.2; do
+    [[ -x $ld ]] && { help=$("$ld" --help 2>/dev/null || true); break; }
+done
+supports() { grep -q "$1 (supported" <<<"$help"; }
+
+vendor=$(awk -F': ' '/^vendor_id/{print $2; exit}' /proc/cpuinfo)
+family=$(awk -F': ' '/^cpu family/{print $2; exit}' /proc/cpuinfo)
+
+if supports x86-64-v4; then
+    # Zen 4 is family 25 with AVX-512, Zen 5 is family 26
+    if [[ $vendor == AuthenticAMD && ${family:-0} -ge 25 ]]; then echo znver4; else echo v4; fi
+elif supports x86-64-v3; then
+    echo v3
+else
+    echo generic
+fi

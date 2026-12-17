@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Runs once at boot of the live ISO: creates the passwordless live user.
+set -eu
+if ! id liveuser &>/dev/null; then
+    useradd -m -G wheel,video,audio,network,storage,input -s /bin/bash -c "Live User" liveuser
+    passwd -d liveuser
+fi
+echo 'liveuser ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/10-liveuser
+chmod 440 /etc/sudoers.d/10-liveuser
+chmod +x /home/liveuser/Desktop/*.desktop 2>/dev/null || true

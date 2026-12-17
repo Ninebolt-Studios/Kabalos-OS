@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# kabalos-update: update everything on Kabalos OS with one command.
+#
+#   kabalos-update             update system packages, AUR and Flatpak
+#   kabalos-update -y          the same, without asking questions
+#   kabalos-update --check     only list available updates
+#   kabalos-update --mirrors   rank the fastest Arch mirrors first
+#   kabalos-update --clean     also clear old package cache and orphans
+#
+# Run it as your normal user; it asks for your password when needed.
+set -uo pipefail
+
+VERSION=1.0
+STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/kabalos-update
+NEWS_URL=https://archlinux.org/feeds/news/
+
+yes=0 check=0 notify=0 mirrors=0 clean=0 aur=1 flatpak=1
+
+if [[ -t 1 ]]; then
+    B=$'\e[1m' C=$'\e[1;38;2;62;242;200m' Y=$'\e[1;33m' R=$'\e[1;31m' D=$'\e[2m' N=$'\e[0m'
+else
+    B='' C='' Y='' R='' D='' N=''
+fi
+step() { printf '\n%s::%s %s%s%s\n' "$C" "$N" "$B" "$*" "$N"; }
+info() { printf '   %s\n' "$*"; }
+warn() { printf '   %s!%s %s\n' "$Y" "$N" "$*"; }
+fail() { printf '%serror:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
+have() { command -v "$1" &>/dev/null; }
+ask()  { (( yes )) && return 0; local a; read -rp "   $1 [Y/n] " a; [[ -z $a || $a == [Yy]* ]]; }
+
+usage() {
+    cat <<EOF
+kabalos-update $VERSION: update Kabalos OS
+
+Usage: kabalos-update [options]
+
+  -y, --yes        don't ask, answer yes to everything
+  -c, --check      list available updates and exit
+  -m, --mirrors    rank Arch mirrors by speed before updating
+      --clean      remove old cached packages and unused dependencies
+      --no-aur     skip AUR packages
+      --no-flatpak skip Flatpak apps
+      --notify     check quietly and show a desktop notification (used by the timer)
+  -h, --help       show this help
+EOF
+}
+
+while (( $# )); do
+    case $1 in
+        -y|--yes) yes=1 ;;
+        -c|--check) check=1 ;;
+        -m|--mirrors) mirrors=1 ;;
+        --clean) clean=1 ;;
+        --no-aur) aur=0 ;;
+        --no-flatpak) flatpak=0 ;;
+        --notify) notify=1 ;;
+        -h|--help) usage; exit 0 ;;
+        -V|--version) echo "kabalos-update $VERSION"; exit 0 ;;
+        *) usage; exit 1 ;;
+    esac
+    shift
+done
+
+# AUR helpers refuse to run as root: run them as the user who called sudo
+user=${SUDO_USER:-$USER}
+if (( EUID == 0 )); then
+    as_user() { [[ $user != root ]] && sudo -u "$user" -- "$@"; }
+    SUDO=()
+else
+    as_user() { "$@"; }
+    SUDO=(sudo)
+fi
+pac_yes=(); (( yes )) && pac_yes=(--noconfirm)
+
+# ------------------------------------------------------------ listing
+list_repo_updates() { checkupdates 2>/dev/null; }
+list_aur_updates()  { (( aur )) && have paru && as_user paru -Qua 2>/dev/null; true; }
+list_flatpak()      { (( flatpak )) && have flatpak && flatpak remote-ls --updates --columns=application 2>/dev/null; true; }
+
+if (( check || notify )); then
+    repo=$(list_repo_updates); aurl=$(list_aur_updates); fl=$(list_flatpak)
+    n_repo=$(grep -c . <<<"$repo"); n_aur=$(grep -c . <<<"$aurl"); n_fl=$(grep -c . <<<"$fl")
+    total=$(( n_repo + n_aur + n_fl ))
+    if (( notify )); then
+        if (( total > 0 )) && have notify-send; then
+            notify-send -a "Kabalos OS" -i system-software-update \
+                "$total updates available" \
+                "Open a terminal and run kabalos-update, or use \"Update Kabalos OS\" in the app menu."
+        fi
+        exit 0
+    fi
+    step "System packages ($n_repo)";  [[ -n $repo ]] && sed 's/^/   /' <<<"$repo"
+    if (( aur )) && have paru; then step "AUR packages ($n_aur)"; [[ -n $aurl ]] && sed 's/^/   /' <<<"$aurl"; fi
+    if (( flatpak )) && have flatpak; then step "Flatpak apps ($n_fl)"; [[ -n $fl ]] && sed 's/^/   /' <<<"$fl"; fi
+    printf '\n%s%d update(s) available.%s\n' "$B" "$total" "$N"
+    (( total > 0 )) && exit 0 || exit 2
+fi
+
+# ------------------------------------------------------------ update
+printf '%sKabalos OS update%s %s%s%s\n' "$C" "$N" "$D" "$(date '+%a %d %b %H:%M')" "$N"
+
+ping -c1 -W3 archlinux.org &>/dev/null || curl -fsI -m 5 https://archlinux.org &>/dev/null \
+    || fail "no internet connection"
+
+# 1. Arch Linux news: manual steps are sometimes needed before an update
+step "Checking Arch Linux news"
+mkdir -p "$STATE_DIR"
+since=$(cat "$STATE_DIR/last-update" 2>/dev/null || date -d '-14 days' +%s)
+news=$(curl -fsL -m 10 "$NEWS_URL" 2>/dev/null | tr '\n' ' ' | sed 's/<item>/\n/g' | tail -n +2 |
+       sed -nE 's#.*<title>([^<]*)</title>.*<pubDate>([^<]*)</pubDate>.*#\2\t\1#p')
+fresh=()
+while IFS=$'\t' read -r when title; do
+    [[ -z $when ]] && continue
+    t=$(date -d "$when" +%s 2>/dev/null) || continue
+    (( t > since )) || continue
+    title=${title//&amp;/&}; title=${title//&lt;/<}; title=${title//&gt;/>}; title=${title//&quot;/\"}; title=${title//&#39;/\'}
+    fresh+=("$(date -d "@$t" '+%d %b'): $title")
+done <<<"$news"
+if (( ${#fresh[@]} )); then
+    for f in "${fresh[@]}"; do warn "$f"; done
+    info "Read them at https://archlinux.org/news/ in case one needs a manual step."
+    ask "Continue with the update?" || exit 0
+else
+    info "nothing new"
+fi
+
+# 2. Mirrors
+if (( mirrors )) && have reflector; then
+    step "Ranking the fastest mirrors"
+    "${SUDO[@]}" reflector --protocol https --latest 25 --sort rate --fastest 10 \
+        --connection-timeout 3 --download-timeout 5 --save /etc/pacman.d/mirrorlist \
+        && info "mirror list updated" || warn "reflector failed, keeping the current mirrors"
+fi
+
+before=$(pacman -Q)
+
+# 3. Keyrings first, so new signing keys never break the update
+step "Updating signing keys"
+keyrings=(archlinux-keyring)
+pacman -Q cachyos-keyring &>/dev/null && keyrings+=(cachyos-keyring)
+"${SUDO[@]}" pacman -Sy --needed --noconfirm "${keyrings[@]}" || fail "could not refresh the package databases"
+
+# 4. System packages
+step "Updating system packages"
+"${SUDO[@]}" pacman -Su "${pac_yes[@]}" || fail "the system update did not finish; nothing else was changed"
+
+# 5. AUR
+if (( aur )) && have paru; then
+    step "Updating AUR packages"
+    if [[ $user == root ]]; then warn "skipped: run kabalos-update as your normal user to update AUR packages"
+    else as_user paru -Sua "${pac_yes[@]}" || warn "some AUR packages did not update"
+    fi
+fi
+
+# 6. Flatpak
+if (( flatpak )) && have flatpak && [[ -n $(flatpak list --columns=application 2>/dev/null) ]]; then
+    step "Updating Flatpak apps"
+    if (( yes )); then flatpak update --noninteractive -y; else flatpak update; fi || warn "Flatpak update failed"
+    flatpak uninstall --unused --noninteractive -y &>/dev/null || true
+fi
+
+after=$(pacman -Q)
+changed=$(comm -13 <(sort <<<"$before") <(sort <<<"$after") | awk '{print $1}')
+n_changed=$(grep -c . <<<"$changed")
+
+# 7. Cleanup
+if (( clean )); then
+    step "Cleaning up"
+    have paccache && { "${SUDO[@]}" paccache -rk2 -q; "${SUDO[@]}" paccache -ruk0 -q; info "package cache trimmed"; }
+    orphans=$(pacman -Qdtq 2>/dev/null)
+    if [[ -n $orphans ]]; then
+        info "unused dependencies: $(tr '\n' ' ' <<<"$orphans")"
+        ask "Remove them?" && "${SUDO[@]}" pacman -Rns --noconfirm $orphans
+    else
+        info "no unused dependencies"
+    fi
+fi
+
+# 8. Config files that need a look
+pacnew=$(find /etc -name '*.pacnew' 2>/dev/null)
+if [[ -n $pacnew ]]; then
+    step "New default config files"
+    sed 's/^/   /' <<<"$pacnew"
+    info "Compare and merge them with: sudo pacdiff"
+fi
+
+# 9. Summary
+date +%s > "$STATE_DIR/last-update"
+step "Done"
+info "$n_changed package(s) installed or updated"
+
+reboot=0
+grep -Eq '^(linux.*|nvidia.*|systemd|glibc|mesa|amd-ucode|intel-ucode|linux-firmware.*)$' <<<"$changed" && reboot=1
+[[ -d /usr/lib/modules/$(uname -r) ]] || reboot=1
+if (( reboot )); then
+    printf '   %sRestart your computer to finish:%s the kernel, drivers or core system were updated.\n' "$Y" "$N"
+fi
+exit 0
