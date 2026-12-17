@@ -49,6 +49,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          sudo chown -R "$(id -u):$(id -g)" out   # the container wrote it as root
           cd out
           iso=$(ls kabalos-*.iso | head -n1)
           cp "$iso" kabalos-latest-x86_64.iso
