@@ -55,6 +55,10 @@ jobs:
         env:
           KABALOS_SIGNING_KEY: ${{ secrets.KABALOS_SIGNING_KEY }}
         run: |
+          if [ -z "$KABALOS_SIGNING_KEY" ]; then
+            echo "::error::Add the Kabalos signing key as the Actions secret KABALOS_SIGNING_KEY first (see README: The Kabalos kernel)."
+            exit 1
+          fi
           docker run --rm -v "$PWD:/src" -e KABALOS_SIGNING_KEY archlinux:latest /src/kernel/build.sh
           sudo chown -R "$USER" kernel/out
 
