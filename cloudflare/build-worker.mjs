@@ -49,7 +49,7 @@ export default {
     if (pathname === "/favicon.svg" || pathname === "/favicon.ico")
       return new Response(SVG, { headers: { ...sec, "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" } });
     if (pathname === "/" || pathname === "/index.html")
-      return new Response(HTML, { headers: { ...sec, "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=300" } });
+      return new Response(HTML, { headers: { ...sec, "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
     return Response.redirect(new URL("/", req.url).toString(), 302);
   },
 };
