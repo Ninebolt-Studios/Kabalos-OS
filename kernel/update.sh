@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 ARCH_RAW=https://gitlab.archlinux.org/archlinux/packaging/packages/linux/-/raw/main
-PATCHES=https://github.com/CachyOS/kernel-patches
+BORE_REPO=https://github.com/firelzrd/bore-scheduler
 pkgrel=${1:-1}
 
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -14,13 +14,17 @@ cp kabalos.config linux-kabalos/kabalos.config
 
 pkgver=$(sed -n 's/^pkgver=//p' "$tmp/PKGBUILD")
 major=$(cut -d. -f1,2 <<<"$pkgver")
-bore_commit=$(git ls-remote "$PATCHES" HEAD | cut -f1)
-curl -fsI "https://raw.githubusercontent.com/CachyOS/kernel-patches/$bore_commit/$major/sched/0001-bore-cachy.patch" >/dev/null \
+# BORE for a standard (vanilla/Arch) kernel, straight from its author
+git clone -q --depth 1 --filter=blob:none --sparse "$BORE_REPO" "$tmp/bore"
+git -C "$tmp/bore" sparse-checkout set patches/stable >/dev/null
+bore_commit=$(git -C "$tmp/bore" rev-parse HEAD)
+bore_file=$(cd "$tmp/bore/patches/stable" && ls | grep -E "^0001-linux${major//./\\.}([.-]).*-bore-.*\.patch$" | sort -V | tail -n1 || true)
+[[ -n $bore_file ]] \
     || { echo "No BORE patch for Linux $major yet; keeping the current PKGBUILD." >&2; exit 3; }
 
 {
     sed -e "s/@PKGVER@/$pkgver/" -e "s/@PKGREL@/$pkgrel/" \
-        -e "s/@MAJOR@/$major/" -e "s/@BORE_COMMIT@/$bore_commit/" linux-kabalos/PKGBUILD.in
+        -e "s/@BORE_COMMIT@/$bore_commit/" -e "s|@BORE_FILE@|$bore_file|" linux-kabalos/PKGBUILD.in
     echo
     # Arch's packaging functions, unchanged (no -docs package)
     awk '/^_package\(\) \{/{p=1} /^_package-docs\(\) \{/{p=0} p' "$tmp/PKGBUILD"
@@ -35,4 +39,4 @@ done
 TAIL
 } > linux-kabalos/PKGBUILD
 
-echo "linux-kabalos $pkgver-$pkgrel (BORE from CachyOS/kernel-patches@${bore_commit:0:12})"
+echo "linux-kabalos $pkgver-$pkgrel (BORE $bore_file from firelzrd/bore-scheduler@${bore_commit:0:12})"
