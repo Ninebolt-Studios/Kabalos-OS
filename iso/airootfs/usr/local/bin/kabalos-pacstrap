@@ -23,7 +23,7 @@ for repo in 1 0; do
         if pacman --config "$conf" -Sy &>/dev/null; then level=$try; synced=1; break 2; fi
         log "repositories for '$try' unavailable, trying the next level"
     done
-    log "warning: the Kabalos repository is unreachable, so linux-kabalos can't be installed"
+    log "warning: the Kabalos repository is unreachable; if linux-kabalos was picked, linux-zen is installed instead"
 done
 (( synced )) || { log "no package repository could be reached"; exit 1; }
 log "CPU optimization level: $level"

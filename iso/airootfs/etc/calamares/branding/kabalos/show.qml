@@ -35,6 +35,8 @@ Presentation {
     Card { heading: "Welcome to Kabalos OS"; body: "Arch Linux, tuned to the last cycle. Sit back while we build a system made for your exact hardware." }
     Card { heading: "Built for your CPU"; body: "We detected your processor and are installing packages compiled for it: x86-64-v3, x86-64-v4 or AMD Zen 4/5. More speed from the same hardware." }
     Card { heading: "Our own kernel"; body: "linux-kabalos runs the BORE scheduler at 1000 Hz with full preemption, so your desktop and games stay responsive even under heavy load." }
+    Card { heading: "Powered by CachyOS"; body: "Optimized packages and kernels by the CachyOS project. We offer a kernel from them, but we also have our own." }
+    Card { heading: "Your DNS, your choice"; body: "Lookups go through the DNS you picked (Cloudflare, Google, Quad9, AdGuard or Mullvad), encrypted when your network allows it. Switch any time with: sudo kabalos-dns set <name>" }
     Card { heading: "Drivers handled"; body: "NVIDIA, AMD and Intel graphics drivers are picked and installed automatically, including 32-bit libraries for Steam." }
     Card { heading: "Tuned out of the box"; body: "zram compressed swap, the right I/O scheduler per drive, BBR networking, ananicy-cpp process priorities and btrfs with zstd compression." }
     Card { heading: "Ready for anti-cheat games"; body: "Turned on anti-cheat? After the first start, open Set up anti-cheat to get Fortnite and other Easy Anti-Cheat games working." }

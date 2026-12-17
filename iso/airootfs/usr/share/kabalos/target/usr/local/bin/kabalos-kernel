@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# kabalos-kernel: install a kernel (and its headers) with a safe fallback.
+#   sudo kabalos-kernel install linux-kabalos|linux-cachyos|linux-zen|linux|linux-lts
+# If the chosen kernel's repository can't be reached, the Zen kernel is
+# installed instead, so the system always gets a kernel that boots.
+set -euo pipefail
+log() { echo "[kabalos-kernel] $*"; }
+[[ ${1:-} == install && -n ${2:-} ]] || { sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+(( EUID == 0 )) || { echo "run with sudo" >&2; exit 1; }
+want=$2
+for k in "$want" linux-zen linux; do
+    if pacman -Si "$k" "$k-headers" >/dev/null 2>&1; then
+        [[ $k != "$want" ]] && log "warning: $want is not available right now, installing $k instead"
+        pacman -S --needed --noconfirm "$k" "$k-headers"
+        log "installed $k"
+        exit 0
+    fi
+done
+log "no kernel package could be found"; exit 1

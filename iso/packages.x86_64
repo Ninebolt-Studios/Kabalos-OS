@@ -1,11 +1,10 @@
+# Kabalos OS live ISO. Kept small on purpose: the installer downloads the
+# real system fresh from the mirrors (pacstrap), so the live session only
+# needs to boot, get online, partition disks and run Calamares.
+
 # ---- archiso essentials ----
 base
 linux
-linux-firmware
-linux-firmware-marvell
-sof-firmware
-amd-ucode
-intel-ucode
 mkinitcpio
 mkinitcpio-archiso
 mkinitcpio-nfs-utils
@@ -15,6 +14,20 @@ memtest86+-efi
 edk2-shell
 grub
 efibootmgr
+amd-ucode
+intel-ucode
+
+# ---- firmware: only what the live session needs (GPU display + Wi-Fi) ----
+# The full linux-firmware set (~1 GB) is installed on the real system instead.
+linux-firmware-amd
+linux-firmware-amdgpu
+linux-firmware-radeon
+linux-firmware-intel
+linux-firmware-realtek
+linux-firmware-atheros
+linux-firmware-mediatek
+linux-firmware-broadcom
+linux-firmware-other
 
 # ---- installer ----
 calamares
@@ -24,7 +37,6 @@ reflector
 cachyos-keyring
 gptfdisk
 parted
-gparted
 btrfs-progs
 dosfstools
 e2fsprogs
@@ -38,47 +50,25 @@ mdadm
 os-prober
 pciutils
 usbutils
-squashfs-tools
 
-# ---- live desktop (KDE Plasma) ----
+# ---- live desktop (minimal KDE Plasma) ----
 plasma-desktop
 plasma-nm
-plasma-pa
 powerdevil
 kscreen
-kde-gtk-config
 breeze
-breeze-gtk
-bluedevil
 sddm
-sddm-kcm
 konsole
 dolphin
-kate
-ark
-spectacle
 xdg-desktop-portal-kde
 qt6-wayland
-firefox
-pipewire
-pipewire-pulse
-pipewire-alsa
-wireplumber
-noto-fonts
-noto-fonts-emoji
 ttf-dejavu
 mesa
-vulkan-radeon
-vulkan-intel
-vulkan-nouveau
 
 # ---- hardware & network ----
 networkmanager
-bluez
-bluez-utils
 iwd
 wpa_supplicant
-modemmanager
 usb_modeswitch
 qemu-guest-agent
 spice-vdagent
@@ -88,21 +78,14 @@ hyperv
 
 # ---- tuning (same as installed systems) ----
 zram-generator
-power-profiles-daemon
 
 # ---- tools ----
 sudo
 nano
-vim
-git
 htop
 fastfetch
-wget
 curl
 rsync
 openssh
-man-db
 less
-smartmontools
 nvme-cli
-testdisk

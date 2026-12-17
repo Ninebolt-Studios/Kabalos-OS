@@ -236,7 +236,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-bet
   <div><b>4</b><span>CPU optimization levels</span></div>
   <div><b>13</b><span>desktops to choose from</span></div>
   <div><b>4</b><span>boot loaders</span></div>
-  <div><b>4</b><span>kernels, ours by default</span></div>
+  <div><b>5</b><span>kernels, ours by default</span></div>
 </section>
 
 <section class="band" id="features">
@@ -252,7 +252,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-bet
     <div>
       <h2>Packages compiled for your CPU</h2>
       <p class="lead">Most distributions build every package for a 2003-era processor so it runs everywhere. Kabalos OS checks your CPU during install and points pacman at repositories built with the newer instructions your chip already has, such as AVX2 and AVX-512.</p>
-      <p class="note">The optimized packages come from the CachyOS repositories; the kernel is our own. If those repositories can't be reached, the installer falls back to standard Arch Linux packages.</p>
+      <p class="note">Optimized packages and kernels by the CachyOS project. We offer a kernel from them, but we also have our own, linux-kabalos, which is the default. If the CachyOS repositories can't be reached, the installer falls back to standard Arch Linux packages.</p>
     </div>
     <div class="levels" id="levels"></div>
   </div>
@@ -287,14 +287,14 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-bet
     <h2>Download Kabalos OS</h2>
     <p class="lead">A fresh ISO is built every week from the latest Arch packages. Write it to a USB stick, boot from it, and run the installer from the desktop.</p>
     <div class="cta">
-      <a class="btn main" href="https://github.com/Ninebolt-Studios/Kabalos-OS/releases/download/iso/kabalos-latest-x86_64.iso">Get the latest ISO</a>
+      <a class="btn main" href="/download/kabalos-latest-x86_64.iso" download>Download the ISO</a>
       <a class="btn" href="https://github.com/Ninebolt-Studios/Kabalos-OS/tree/main#build-it-yourself">Build it yourself</a>
     </div>
     <div class="term">
       <header><span>Write the ISO to a USB stick (Linux or macOS)</span><button type="button" id="copy">Copy</button></header>
-      <pre id="cmd">sudo dd if=kabalos-x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync</pre>
+      <pre id="cmd">sudo dd if=kabalos-latest-x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync</pre>
     </div>
-    <p class="small">On Windows, use Rufus or balenaEtcher. Replace /dev/sdX with your USB stick: this erases it.</p>
+    <p class="small"><a href="/download/SHA256SUMS">SHA256 checksum</a> · On Windows, use Rufus or balenaEtcher. Replace /dev/sdX with your USB stick: this erases it.</p>
     <div class="req"><span><b>CPU</b> any 64-bit x86</span><span><b>RAM</b> 2 GB, 4 GB+ recommended</span><span><b>Disk</b> 20 GB+</span><span><b>Internet</b> needed to install</span></div>
   </div>
 </section>
@@ -309,7 +309,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-bet
 <footer>
   <div class="wrap">
     <a class="brand" href="#top">Kabalos OS</a>
-    <span>Built on Arch Linux. CPU-optimized packages and the anti-cheat kernel from the CachyOS project. Not affiliated with either.</span>
+    <span>Built on Arch Linux. Optimized packages and kernels by the CachyOS project; we also make our own kernel. Not affiliated with either.</span>
     <a href="https://github.com/Ninebolt-Studios/Kabalos-OS">GitHub</a>
   </div>
 </footer>
@@ -325,15 +325,17 @@ const ic={
  net:'<path d="M2 9a15 15 0 0 1 20 0M5 13a10 10 0 0 1 14 0M8.5 16.5a5 5 0 0 1 7 0"/><circle cx="12" cy="20" r="1"/>',
  box:'<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
  game:'<path d="M6 11h4M8 9v4"/><circle cx="16" cy="10" r="1"/><circle cx="18" cy="13" r="1"/><path d="M7 5h10a5 5 0 0 1 5 5v2a5 5 0 0 1-9 3h-2a5 5 0 0 1-9-3v-2a5 5 0 0 1 5-5z"/>',
- snap:'<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>'
+ snap:'<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>',
+ shield:'<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>'
 };
 const feats=[
  ['cpu','Built for your processor','x86-64-v3, x86-64-v4 and AMD Zen 4/5 builds are chosen automatically from what your CPU supports.'],
- ['bolt','Our own kernel','linux-kabalos runs the BORE scheduler at 1000 Hz with full preemption, so the desktop stays smooth while you compile, stream or game. Zen, LTS and stock Arch kernels are one click away.'],
+ ['bolt','Our own kernel','linux-kabalos runs the BORE scheduler at 1000 Hz with full preemption, so the desktop stays smooth while you compile, stream or game. The CachyOS, Zen, LTS and stock Arch kernels are one click away.'],
  ['gpu','Drivers handled','NVIDIA (open modules for RTX and GTX 16), AMD and Intel drivers with Vulkan and 32-bit libraries for Steam are installed for the hardware it finds.'],
  ['mem','Light on memory','zram compresses idle memory in RAM, zswap and the KDE file indexer are off, and memory settings keep your apps resident without bloat. Pick LXQt, Xfce or Sway to go lighter still.'],
  ['disk','btrfs with zstd','Transparent compression, separate subvolumes for snapshots, and the right I/O scheduler for NVMe, SSD and hard drives.'],
  ['net','BBR networking','Google\'s BBR congestion control with fair queueing for faster, steadier downloads.'],
+ ['shield','Pick where your internet goes','Choose your DNS in the installer: Cloudflare, Google, Quad9 (blocks malware), AdGuard (blocks ads) or Mullvad. Lookups are encrypted when your network allows it. Change it later with kabalos-dns.'],
  ['game','Ready for games, even Fortnite','Steam and Proton work out of the box. Tick anti-cheat in the installer and Kabalos OS sets up an Epic-trusted kernel for Fortnite and other Easy Anti-Cheat games.'],
  ['box','The whole Arch world','pacman, the AUR with paru, and Flatpak. Anything you build yourself is compiled with -march=native.'],
  ['snap','One command to update','kabalos-update updates system packages, the AUR and Flatpak, shows Arch news first and tells you when to restart. A notification lets you know when updates are ready.']
@@ -363,7 +365,7 @@ document.getElementById('boots').innerHTML=boots.map(([n,d,p])=>`<div class="de$
 
 const steps=[
  ['Boot the USB','A live KDE Plasma desktop starts and opens the installer.'],
- ['Make your picks','Language, keyboard, desktop, kernel and boot loader.'],
+ ['Make your picks','Language, keyboard, desktop, kernel, boot loader and DNS.'],
  ['Choose a disk','Erase it, install beside Windows, or partition by hand. Encryption is one tick box.'],
  ['Reboot','Your CPU-optimized system boots with drivers already installed.']
 ];
@@ -373,6 +375,8 @@ const qs=[
  ['Is Kabalos OS just Arch Linux?','Yes, underneath. It uses Arch\'s repositories, pacman and the AUR, and adds CPU-optimized packages, a tuned kernel, sensible defaults and a graphical installer. Arch Wiki guides apply as written.'],
  ['How much faster is it?','It depends on what you run. Code that benefits from newer CPU instructions (compression, media, compiling, some games) gains the most, and desktop responsiveness under load improves with the BORE scheduler. Everyday browsing feels similar to any well-set-up Linux system.'],
  ['Does it work with NVIDIA?','Yes. RTX cards and the GTX 16 series get NVIDIA\'s open kernel modules automatically. Older NVIDIA cards use the open-source nouveau driver.'],
+ ['Is the kernel from CachyOS?','We have our own: linux-kabalos is built by us from the Arch Linux kernel with the BORE scheduler and our own tuning, and it is the default. Optimized packages and kernels come from the CachyOS project, and we offer their kernel too: pick it in the installer if you prefer it.'],
+ ['Can I change my DNS after installing?','Yes. Run kabalos-dns list to see the choices and sudo kabalos-dns set cloudflare (or google, quad9, adguard, mullvad, auto) to switch.'],
  ['Can I play Fortnite?','Yes, on PCs with UEFI, TPM 2.0 and Secure Boot. Epic\'s anti-cheat only accepts kernels signed with a key it trusts, so Kabalos OS adds a second boot entry with CachyOS\'s Epic-trusted anti-cheat kernel. Choose anti-cheat in the installer, or run kabalos-anticheat setup later, and it walks you through Secure Boot. Your normal kernel stays the default.'],
  ['Can I dual-boot with Windows?','Yes. Choose "Install alongside" in the installer. GRUB and rEFInd detect Windows automatically; with Limine or systemd-boot, use your PC\'s boot menu to pick Windows.'],
  ['Why does the installer need internet?','It downloads the newest packages built for your CPU instead of copying an older generic image, so your system is up to date from the first boot.'],

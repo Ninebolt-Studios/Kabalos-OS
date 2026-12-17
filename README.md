@@ -9,7 +9,8 @@ automatic GPU drivers, a choice of 13 desktops and 4 boot loaders.
 | Base | Arch Linux (rolling) |
 | Installer | Calamares, online install with pacstrap |
 | CPU optimization | `znver4`, `x86-64-v4`, `x86-64-v3` or generic, detected at install |
-| Kernels | **linux-kabalos** (our own: BORE, 1000 Hz, full preemption; default), linux-zen, linux, linux-lts |
+| Kernels | **linux-kabalos** (our own: BORE, 1000 Hz, full preemption; default), linux-cachyos, linux-zen, linux, linux-lts |
+| DNS | picked in the installer: Cloudflare (default), Google, Quad9, AdGuard, Mullvad or automatic; DNS over TLS when possible |
 | Anti-cheat | optional Fortnite / Easy Anti-Cheat v2 boot entry (CachyOS-signed `linux-cachyos-eac`) |
 | Desktops | KDE Plasma (default), GNOME, COSMIC, Xfce, Cinnamon, MATE, Budgie, LXQt, Hyprland, Niri, Sway, i3, none |
 | Boot loaders | Limine (default), systemd-boot, GRUB, rEFInd |
@@ -63,10 +64,11 @@ automatic GPU drivers, a choice of 13 desktops and 4 boot loaders.
 
 ### How an install runs
 
-1. Welcome, locale, keyboard, then the **Desktop**, **Kernel** and **Boot loader** pages
+1. Welcome, locale, keyboard, then the **Desktop**, **Kernel**, **Boot loader**, **Anti-cheat** and **DNS** pages
 2. Partitioning and user setup
 3. `kabalos-pacstrap`: ranks mirrors, picks the CPU level, and runs pacstrap for the base system
-4. Calamares installs the chosen desktop and kernel, then sets up users, locale and the initramfs
+4. Calamares installs the chosen desktop; `kabalos-kernel` installs the chosen kernel (falling back to linux-zen
+   if its repository can't be reached); then users, locale and the initramfs are set up; `kabalos-dns` sets the DNS
 5. `kabalos-bootloader install <choice>` sets up the boot loader
 6. `kabalos-postinstall` installs GPU drivers and enables services
 
@@ -168,6 +170,8 @@ kabalos-cpu-level                                        # shows the level in us
 sudo kabalos-pacman-conf v3 | sudo tee /etc/pacman.conf  # switch level (znver4|v4|v3|generic|arch)
 sudo pacman -Syyu
 sudo kabalos-bootloader refresh                          # rewrite boot entries
+kabalos-dns list                                         # DNS choices
+sudo kabalos-dns set quad9                               # switch DNS (auto to use your router's)
 ```
 
 ## Website
@@ -182,10 +186,16 @@ npx wrangler deploy --config cloudflare/wrangler.jsonc
 ```
 
 `build-worker.mjs` bundles the page and favicon into one Worker script, so no asset upload is needed.
+The Worker also serves the ISO from the site itself at `/download/kabalos-latest-x86_64.iso`
+(and `/download/SHA256SUMS`), streamed from the `iso` release that the ISO workflow publishes.
 
 ## Notes
 
 - Installing needs internet: it fetches current packages instead of copying the live image.
+  That is why the ISO is small: the live session only carries the installer, a minimal
+  Plasma desktop and the firmware needed for graphics and Wi-Fi.
 - Limine and systemd-boot need UEFI. On BIOS PCs the installer falls back to GRUB.
-- CPU-optimized packages, the anti-cheat kernel and `eac-setup` come from the CachyOS project.
+- Optimized packages and kernels by the CachyOS project. We offer a kernel from them
+  (`linux-cachyos`, and `linux-cachyos-eac` for anti-cheat), but we also have our own, `linux-kabalos`.
+  `eac-setup` also comes from CachyOS.
   Kabalos OS is not affiliated with CachyOS or Arch Linux.

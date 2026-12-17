@@ -74,7 +74,12 @@ ln -sf /usr/lib/systemd/system/NetworkManager.service "$W/multi-user.target.want
 ln -sf /etc/systemd/system/pacman-init.service "$W/multi-user.target.wants/pacman-init.service"
 ln -sf /etc/systemd/system/kabalos-live-setup.service "$W/multi-user.target.wants/kabalos-live-setup.service"
 ln -sf /usr/lib/systemd/system/sddm.service "$W/display-manager.service"
-ln -sf /usr/lib/systemd/system/bluetooth.service "$W/multi-user.target.wants/bluetooth.service"
+
+# keep the live image small: no docs, man pages or non-English translations
+# (Calamares's own translations stay, so the installer still speaks every language)
+sed -i '/^\[options\]/a NoExtract = usr/share/doc/* usr/share/man/* usr/share/info/* usr/share/help/* usr/share/gtk-doc/*\nNoExtract = usr/share/locale/* !usr/share/locale/locale.alias !usr/share/locale/en* !usr/share/locale/*/LC_MESSAGES/calamares*' "$P/pacman.conf"
+# strongest squashfs compression (xz + x86 filter, 1 MiB blocks)
+sed -i "s/^airootfs_image_tool_options=.*/airootfs_image_tool_options=('-comp' 'xz' '-Xbcj' 'x86' '-b' '1M' '-Xdict-size' '1M')/" "$P/profiledef.sh"
 
 # repositories used to build the ISO: Arch + multilib + CachyOS (generic) + our AUR builds
 cat >> "$P/pacman.conf" <<CONF
