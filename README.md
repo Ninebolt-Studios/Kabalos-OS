@@ -1,6 +1,6 @@
 # Kabalos OS
 
-An Arch Linux–based distribution tuned for speed, in the spirit of CachyOS.
+An Arch Linux–based distribution tuned for speed and low memory use, with its own kernel.
 It has a graphical **Calamares** installer, packages optimized for your CPU,
 automatic GPU drivers, a choice of 13 desktops and 4 boot loaders.
 
@@ -9,7 +9,8 @@ automatic GPU drivers, a choice of 13 desktops and 4 boot loaders.
 | Base | Arch Linux (rolling) |
 | Installer | Calamares, online install with pacstrap |
 | CPU optimization | `znver4`, `x86-64-v4`, `x86-64-v3` or generic, detected at install |
-| Kernels | linux-cachyos (BORE, default), linux-cachyos-lts, linux-zen, linux, linux-lts |
+| Kernels | **linux-kabalos** (our own: BORE, 1000 Hz, full preemption; default), linux-zen, linux, linux-lts |
+| Anti-cheat | optional Fortnite / Easy Anti-Cheat v2 boot entry (CachyOS-signed `linux-cachyos-eac`) |
 | Desktops | KDE Plasma (default), GNOME, COSMIC, Xfce, Cinnamon, MATE, Budgie, LXQt, Hyprland, Niri, Sway, i3, none |
 | Boot loaders | Limine (default), systemd-boot, GRUB, rEFInd |
 | Filesystems | btrfs + zstd with subvolumes (default), ext4, xfs, f2fs; optional LUKS encryption |
@@ -20,7 +21,7 @@ automatic GPU drivers, a choice of 13 desktops and 4 boot loaders.
   x86-64 levels the CPU supports, and the installer puts the matching
   [CachyOS](https://cachyos.org) repositories in front of the Arch ones.
   If they can't be reached it steps down a level, and finally to plain Arch.
-- **Kernel:** linux-cachyos with the BORE scheduler, by default.
+- **Kernel:** `linux-kabalos`, built by us from the Arch Linux kernel with the BORE scheduler and the settings in `kernel/kabalos.config`.
 - **Low RAM use:** zram swap (zstd, sized like your RAM) with swappiness 150 so idle
   pages are compressed early; zswap off so memory isn't compressed twice; MGLRU with
   `min_ttl_ms=1000` against thrashing; THP on `madvise` with `max_ptes_none=409`
@@ -45,6 +46,7 @@ automatic GPU drivers, a choice of 13 desktops and 4 boot loaders.
 ├── website/                       project website (index.html, favicon.svg)
 ├── cloudflare/                    deploys the website to Cloudflare Workers
 ├── .github/workflows/             ISO build
+├── kernel/                        linux-kabalos: config, PKGBUILD generator, build script
 └── iso/
     ├── packages.x86_64            packages on the live ISO
     └── airootfs/                  files added to the live system
@@ -96,6 +98,54 @@ qemu-system-x86_64 -enable-kvm -m 4G -smp 4 -bios /usr/share/ovmf/x64/OVMF.4m.fd
   -cdrom out/kabalos-*.iso -drive file=disk.qcow2,if=virtio
 ```
 
+## The Kabalos kernel
+
+`linux-kabalos` is Arch Linux's kernel (same source, same fixes) with:
+
+- the [BORE scheduler](https://github.com/firelzrd/bore-scheduler) for responsiveness under load,
+- a 1000 Hz timer and full preemption for lower input and audio latency,
+- THP on `madvise`, multi-gen LRU on, zswap off by default (Kabalos OS uses zram),
+- NTSYNC for faster Wine and Proton, and sched_ext for trying other schedulers.
+
+`kernel/update.sh` regenerates `kernel/linux-kabalos/PKGBUILD` for the newest Arch kernel.
+The **Build Kabalos kernel** workflow checks for one every day, builds it, signs it and
+publishes it to the Kabalos package repository: the `repo` release of this repository, which
+pacman reads as
+
+```
+[kabalos]
+Server = https://github.com/Ninebolt-Studios/Kabalos-OS/releases/download/repo
+```
+
+Packages and the database are signed with the Kabalos key
+(`3AEB 9DB7 80E5 8378 A11D  247F 8AB8 8769 9817 D302`), shipped in
+`/usr/share/pacman/keyrings/kabalos.gpg`.
+
+To change kernel settings, edit `kernel/kabalos.config` and run the workflow with a higher
+`pkgrel`.
+
+**Setup (once):** the repository must be public so pacman can download from it, and the
+private signing key must be saved as the Actions secret `KABALOS_SIGNING_KEY`
+(Settings → Secrets and variables → Actions).
+
+## Fortnite and Easy Anti-Cheat games
+
+Easy Anti-Cheat Linux v2 only runs on a kernel signed with a key Epic trusts, with Secure Boot,
+TPM 2.0 and an IOMMU. A kernel we build ourselves isn't trusted by Epic, so Kabalos OS adds
+CachyOS's Epic-trusted `linux-cachyos-eac` kernel as a **second boot entry** just for these
+games; `linux-kabalos` stays your everyday kernel.
+
+- In the installer, choose **Get ready for Fortnite** on the *Anti-cheat games* page,
+  or later run `kabalos-anticheat enable`.
+- After the first start, open **Set up anti-cheat** (or run `kabalos-anticheat setup`). It runs
+  CachyOS's `eac-setup`, which enrolls the Secure Boot keys (your firmware must be in Setup Mode),
+  signs your normal kernels and boot loader with your own key and adds the EAC entry.
+- To play, run `kabalos-anticheat play`. It restarts into the anti-cheat entry once.
+  `kabalos-anticheat status` checks every requirement.
+
+Supported with systemd-boot, rEFInd and GRUB. If you picked Limine together with anti-cheat, the
+installer uses systemd-boot. More details: [CachyOS EAC guide](https://wiki.cachyos.org/configuration/easy_anti_cheat/).
+
 ## Updating
 
 ```bash
@@ -137,5 +187,5 @@ npx wrangler deploy --config cloudflare/wrangler.jsonc
 
 - Installing needs internet: it fetches current packages instead of copying the live image.
 - Limine and systemd-boot need UEFI. On BIOS PCs the installer falls back to GRUB.
-- Optimized packages and the CachyOS kernels come from the CachyOS project's repositories.
+- CPU-optimized packages, the anti-cheat kernel and `eac-setup` come from the CachyOS project.
   Kabalos OS is not affiliated with CachyOS or Arch Linux.

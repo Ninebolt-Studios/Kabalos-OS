@@ -55,7 +55,7 @@ cp -r "$HERE/iso/airootfs/." "$P/airootfs/"
 cp "$HERE/iso/packages.x86_64" "$P/packages.x86_64"
 # the live system gets the same tuning as installed systems
 ( cd "$HERE/iso/airootfs/usr/share/kabalos/target" && \
-  find . -type f ! -path './etc/pacman.d/*' ! -name 'kabalos-update*' -exec cp -a --parents {} "$P/airootfs/" \; )
+  find . -type f ! -path './etc/pacman.d/*' ! -name 'kabalos-update*' ! -name 'kabalos-anticheat*' -exec cp -a --parents {} "$P/airootfs/" \; )
 
 # branding images
 B=$P/airootfs/etc/calamares/branding/kabalos
@@ -89,6 +89,17 @@ Server = https://mirror.cachyos.org/repo/\$arch/\$repo
 SigLevel = Optional TrustAll
 Server = file://$WORK/localrepo
 CONF
+
+# CachyOS's Easy Anti-Cheat setup tools (GPL, from cachyos-settings) for
+# kabalos-anticheat. Only these two scripts are used, not CachyOS's tuning.
+log "Adding eac-setup and eac-status from cachyos-settings"
+eac=$WORK/eac; mkdir -p "$eac/db"
+pacman --config "$P/pacman.conf" --dbpath "$eac/db" -Sy >/dev/null
+pacman --config "$P/pacman.conf" --dbpath "$eac/db" -Swdd --noconfirm --cachedir "$eac" cachyos-settings
+bsdtar -xf "$eac"/cachyos-settings-*.pkg.tar.zst -C "$eac" usr/bin/eac-setup usr/bin/eac-status
+T=$P/airootfs/usr/share/kabalos/target/usr/local/bin
+install -Dm755 "$eac/usr/bin/eac-setup" "$T/eac-setup"
+install -Dm755 "$eac/usr/bin/eac-status" "$T/eac-status"
 
 # names, labels and boot menu text
 sed -i \

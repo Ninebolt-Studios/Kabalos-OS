@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Set up anti-cheat
+GenericName=Easy Anti-Cheat setup
+Comment=Get Fortnite and other Easy Anti-Cheat games working (Secure Boot)
+Exec=kabalos-anticheat setup
+Icon=security-high
+Terminal=true
+Categories=System;Game;
+Keywords=fortnite;eac;anticheat;secure boot;

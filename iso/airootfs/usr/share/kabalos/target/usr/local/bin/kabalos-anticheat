@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Easy Anti-Cheat Linux v2 (Fortnite and other EAC games) on Kabalos OS.
+#
+# EAC v2 only accepts kernels signed with a key Epic trusts. Kabalos OS uses
+# CachyOS's signed linux-cachyos-eac kernel as a separate boot entry for
+# these games, and CachyOS's eac-setup to set up Secure Boot. Your normal
+# kernel (linux-kabalos) stays the default.
+#
+#   kabalos-anticheat enable    turn it on (the installer does this if you chose it)
+#   kabalos-anticheat setup     set up Secure Boot and the anti-cheat kernel
+#   kabalos-anticheat status    check every requirement
+#   kabalos-anticheat play      restart into the anti-cheat boot entry once
+#   kabalos-anticheat remind    desktop reminder until setup is done
+set -uo pipefail
+MARK=/etc/kabalos/anticheat
+DONE=/etc/kabalos/anticheat-done
+WIKI=https://wiki.cachyos.org/configuration/easy_anti_cheat/
+log() { echo "[kabalos-anticheat] $*"; }
+root() { if (( EUID == 0 )); then "$@"; else sudo "$@"; fi; }
+
+need_cachyos_repo() {
+    grep -q '^\[cachyos\]' /etc/pacman.conf && return 0
+    log "The anti-cheat kernel comes from the CachyOS repository, which this system doesn't use."
+    log "Switch with: sudo kabalos-pacman-conf generic | sudo tee /etc/pacman.conf && sudo pacman -Syu"
+    return 1
+}
+
+case ${1:-} in
+    enable)
+        root mkdir -p /etc/kabalos
+        root touch "$MARK"
+        need_cachyos_repo || exit 1
+        root pacman -S --needed --noconfirm sbctl sbsigntools tpm2-tools efibootmgr cachyos-eac-signing-key \
+            || log "warning: could not install the Secure Boot tools now; setup will retry"
+        if [[ ${2:-} == --installer ]]; then
+            log "anti-cheat enabled; finish with 'Set up anti-cheat' after the first start"
+        else
+            exec "$0" setup
+        fi ;;
+    setup)
+        [[ -f $MARK ]] || root touch "$MARK"
+        need_cachyos_repo || exit 1
+        [[ -d /sys/firmware/efi ]] || { log "Anti-cheat needs a PC that starts in UEFI mode."; exit 1; }
+        cat <<MSG
+
+  Kabalos OS anti-cheat setup (Fortnite and other Easy Anti-Cheat games)
+
+  This adds an anti-cheat boot entry signed by CachyOS, which Epic trusts,
+  and turns on Secure Boot with your own keys. Your normal kernel is
+  signed too, so it keeps working.
+
+  If asked, restart into your PC's firmware settings (UEFI/BIOS), put
+  Secure Boot into "Setup Mode" (often: "Reset to Setup Mode" or "Clear
+  Secure Boot keys"), start Kabalos OS again and run this once more.
+
+  Guide and troubleshooting: $WIKI
+
+MSG
+        if root eac-setup; then
+            root touch "$DONE"
+            echo
+            log "Done. To play, run: kabalos-anticheat play (or pick 'EAC' in the boot menu)."
+        else
+            log "Setup is not finished yet: follow the messages above, then run this again."
+            exit 1
+        fi ;;
+    status) root eac-status ;;
+    play)   root eac-setup boot ;;
+    remind)
+        [[ -f $MARK && ! -f $DONE ]] || exit 0
+        command -v notify-send >/dev/null || exit 0
+        notify-send -a "Kabalos OS" -i security-high "Finish the anti-cheat setup" \
+            "Open 'Set up anti-cheat' in the app menu to get Fortnite and other Easy Anti-Cheat games working." ;;
+    *)
+        sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

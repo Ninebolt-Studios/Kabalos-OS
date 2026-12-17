@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Anti-cheat setup reminder
+Exec=kabalos-anticheat remind
+NoDisplay=true
+X-GNOME-Autostart-Delay=20

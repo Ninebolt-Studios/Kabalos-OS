@@ -16,11 +16,16 @@ fi
 # 2. Pick repositories for this CPU, falling back if they are unreachable
 conf=$(mktemp)
 level=$(kabalos-cpu-level)
-for try in "$level" v3 generic arch; do
-    kabalos-pacman-conf "$try" > "$conf"
-    if pacman --config "$conf" -Sy &>/dev/null; then level=$try; break; fi
-    log "repositories for '$try' unavailable, trying the next level"
+synced=0
+for repo in 1 0; do
+    for try in "$level" v3 generic arch; do
+        KABALOS_REPO=$repo kabalos-pacman-conf "$try" > "$conf"
+        if pacman --config "$conf" -Sy &>/dev/null; then level=$try; synced=1; break 2; fi
+        log "repositories for '$try' unavailable, trying the next level"
+    done
+    log "warning: the Kabalos repository is unreachable, so linux-kabalos can't be installed"
 done
+(( synced )) || { log "no package repository could be reached"; exit 1; }
 log "CPU optimization level: $level"
 
 # 3. Base system
@@ -45,7 +50,7 @@ chmod 755 "$ROOT"/usr/local/bin/kabalos-*
 mkdir -p "$ROOT/etc/kabalos"
 
 arch-chroot "$ROOT" pacman-key --init
-arch-chroot "$ROOT" pacman-key --populate archlinux $([[ $level != arch ]] && echo cachyos)
+arch-chroot "$ROOT" pacman-key --populate archlinux kabalos $([[ $level != arch ]] && echo cachyos)
 
 # 5. Extras that only exist in the CachyOS repos: nice to have, never fatal
 if [[ $level != arch ]]; then

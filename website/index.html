@@ -154,7 +154,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-bet
     <div>
       <div class="pill"><b>Rolling release</b> based on Arch Linux</div>
       <h1>Arch Linux, <span>tuned to your hardware.</span></h1>
-      <p class="lead">Kabalos OS installs packages compiled for your exact CPU, picks the right graphics drivers on its own and ships a desktop-tuned kernel. You get a fast, ready-to-use system in about 15 minutes, with the whole Arch and AUR ecosystem behind it.</p>
+      <p class="lead">Kabalos OS installs packages compiled for your exact CPU, picks the right graphics drivers on its own and ships its own low-latency kernel. You get a fast, ready-to-use system in about 15 minutes, with the whole Arch and AUR ecosystem behind it.</p>
       <div class="cta">
         <a class="btn main" href="#download">Download Kabalos OS</a>
         <a class="btn" href="https://github.com/Ninebolt-Studios/Kabalos-OS/tree/main">View source</a>
@@ -195,7 +195,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-bet
             <path d="M80 92 h20 v16 h18 v-16 h20 v16 h18 v-16 h20 v44 l-10 8 v52 h-76 v-52 l-10 -8 Z" fill="url(#lg2)"/>
           </g>
           <text x="190" y="144" fill="#3ef2c8">OS<tspan fill="#cfe9e4">      Kabalos OS x86_64</tspan></text>
-          <text x="190" y="164" fill="#3ef2c8">Kernel<tspan fill="#cfe9e4">  linux-cachyos</tspan></text>
+          <text x="190" y="164" fill="#3ef2c8">Kernel<tspan fill="#cfe9e4">  linux-kabalos</tspan></text>
           <text x="190" y="184" fill="#3ef2c8">Repos<tspan fill="#cfe9e4">   x86-64-v3</tspan></text>
           <text x="190" y="204" fill="#3ef2c8">DE<tspan fill="#cfe9e4">      KDE Plasma</tspan></text>
           <text x="190" y="224" fill="#3ef2c8">Swap<tspan fill="#cfe9e4">    zram (zstd)</tspan></text>
@@ -236,7 +236,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-bet
   <div><b>4</b><span>CPU optimization levels</span></div>
   <div><b>13</b><span>desktops to choose from</span></div>
   <div><b>4</b><span>boot loaders</span></div>
-  <div><b>5</b><span>kernels</span></div>
+  <div><b>4</b><span>kernels, ours by default</span></div>
 </section>
 
 <section class="band" id="features">
@@ -252,7 +252,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-bet
     <div>
       <h2>Packages compiled for your CPU</h2>
       <p class="lead">Most distributions build every package for a 2003-era processor so it runs everywhere. Kabalos OS checks your CPU during install and points pacman at repositories built with the newer instructions your chip already has, such as AVX2 and AVX-512.</p>
-      <p class="note">The optimized packages come from the CachyOS repositories. If they can't be reached, the installer falls back to standard Arch Linux packages.</p>
+      <p class="note">The optimized packages come from the CachyOS repositories; the kernel is our own. If those repositories can't be reached, the installer falls back to standard Arch Linux packages.</p>
     </div>
     <div class="levels" id="levels"></div>
   </div>
@@ -309,7 +309,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-bet
 <footer>
   <div class="wrap">
     <a class="brand" href="#top">Kabalos OS</a>
-    <span>Built on Arch Linux. Optimized packages and kernels by the CachyOS project. Not affiliated with either.</span>
+    <span>Built on Arch Linux. CPU-optimized packages and the anti-cheat kernel from the CachyOS project. Not affiliated with either.</span>
     <a href="https://github.com/Ninebolt-Studios/Kabalos-OS">GitHub</a>
   </div>
 </footer>
@@ -329,12 +329,12 @@ const ic={
 };
 const feats=[
  ['cpu','Built for your processor','x86-64-v3, x86-64-v4 and AMD Zen 4/5 builds are chosen automatically from what your CPU supports.'],
- ['bolt','CachyOS kernel with BORE','A scheduler tuned for responsiveness, so the desktop stays smooth while you compile, stream or game. Zen, LTS and stock Arch kernels are one click away.'],
+ ['bolt','Our own kernel','linux-kabalos runs the BORE scheduler at 1000 Hz with full preemption, so the desktop stays smooth while you compile, stream or game. Zen, LTS and stock Arch kernels are one click away.'],
  ['gpu','Drivers handled','NVIDIA (open modules for RTX and GTX 16), AMD and Intel drivers with Vulkan and 32-bit libraries for Steam are installed for the hardware it finds.'],
  ['mem','Light on memory','zram compresses idle memory in RAM, zswap and the KDE file indexer are off, and memory settings keep your apps resident without bloat. Pick LXQt, Xfce or Sway to go lighter still.'],
  ['disk','btrfs with zstd','Transparent compression, separate subvolumes for snapshots, and the right I/O scheduler for NVMe, SSD and hard drives.'],
  ['net','BBR networking','Google\'s BBR congestion control with fair queueing for faster, steadier downloads.'],
- ['game','Ready for games','A huge memory map limit for Proton, split-lock slowdowns turned off and process priorities managed by ananicy-cpp.'],
+ ['game','Ready for games, even Fortnite','Steam and Proton work out of the box. Tick anti-cheat in the installer and Kabalos OS sets up an Epic-trusted kernel for Fortnite and other Easy Anti-Cheat games.'],
  ['box','The whole Arch world','pacman, the AUR with paru, and Flatpak. Anything you build yourself is compiled with -march=native.'],
  ['snap','One command to update','kabalos-update updates system packages, the AUR and Flatpak, shows Arch news first and tells you when to restart. A notification lets you know when updates are ready.']
 ];
@@ -373,6 +373,7 @@ const qs=[
  ['Is Kabalos OS just Arch Linux?','Yes, underneath. It uses Arch\'s repositories, pacman and the AUR, and adds CPU-optimized packages, a tuned kernel, sensible defaults and a graphical installer. Arch Wiki guides apply as written.'],
  ['How much faster is it?','It depends on what you run. Code that benefits from newer CPU instructions (compression, media, compiling, some games) gains the most, and desktop responsiveness under load improves with the BORE scheduler. Everyday browsing feels similar to any well-set-up Linux system.'],
  ['Does it work with NVIDIA?','Yes. RTX cards and the GTX 16 series get NVIDIA\'s open kernel modules automatically. Older NVIDIA cards use the open-source nouveau driver.'],
+ ['Can I play Fortnite?','Yes, on PCs with UEFI, TPM 2.0 and Secure Boot. Epic\'s anti-cheat only accepts kernels signed with a key it trusts, so Kabalos OS adds a second boot entry with CachyOS\'s Epic-trusted anti-cheat kernel. Choose anti-cheat in the installer, or run kabalos-anticheat setup later, and it walks you through Secure Boot. Your normal kernel stays the default.'],
  ['Can I dual-boot with Windows?','Yes. Choose "Install alongside" in the installer. GRUB and rEFInd detect Windows automatically; with Limine or systemd-boot, use your PC\'s boot menu to pick Windows.'],
  ['Why does the installer need internet?','It downloads the newest packages built for your CPU instead of copying an older generic image, so your system is up to date from the first boot.'],
  ['How do I update?','Run kabalos-update in a terminal, or open Update Kabalos OS from the app menu. kabalos-update --check lists what is waiting, and --clean also clears old packages.'],

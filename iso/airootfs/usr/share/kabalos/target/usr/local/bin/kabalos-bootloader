@@ -37,9 +37,11 @@ kernel_cmdline() {
     echo "${opts# } $COMMON_OPTS"
 }
 
-kernels() {   # names like linux-cachyos, linux-zen
+kernels() {   # names like linux-kabalos, linux-zen; the anti-cheat kernel has its own entry
     local f
-    for f in /boot/vmlinuz-*; do [[ -e $f ]] && echo "${f#/boot/vmlinuz-}"; done
+    for f in /boot/vmlinuz-*; do
+        [[ -e $f && $f != *-eac ]] && echo "${f#/boot/vmlinuz-}"
+    done
 }
 
 # microcode is needed as a separate initrd only if mkinitcpio does not embed it
@@ -179,6 +181,12 @@ case ${1:-} in
     install)
         mkdir -p "$(dirname "$STATE")"
         choice=${2:-grub}
+        # The anti-cheat setup (CachyOS eac-setup) supports systemd-boot, rEFInd and
+        # GRUB here, but only CachyOS's own Limine layout
+        if [[ -f /etc/kabalos/anticheat && $choice == limine ]]; then
+            log "anti-cheat is on: using systemd-boot instead of Limine"
+            choice=systemd-boot
+        fi
         echo "$choice" > "$STATE"
         case $choice in
             grub) grub_install ;;

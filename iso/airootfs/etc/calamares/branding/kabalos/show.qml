@@ -34,9 +34,10 @@ Presentation {
 
     Card { heading: "Welcome to Kabalos OS"; body: "Arch Linux, tuned to the last cycle. Sit back while we build a system made for your exact hardware." }
     Card { heading: "Built for your CPU"; body: "We detected your processor and are installing packages compiled for it: x86-64-v3, x86-64-v4 or AMD Zen 4/5. More speed from the same hardware." }
-    Card { heading: "A kernel that feels faster"; body: "The CachyOS kernel with the BORE scheduler keeps your desktop and games responsive even under heavy load." }
+    Card { heading: "Our own kernel"; body: "linux-kabalos runs the BORE scheduler at 1000 Hz with full preemption, so your desktop and games stay responsive even under heavy load." }
     Card { heading: "Drivers handled"; body: "NVIDIA, AMD and Intel graphics drivers are picked and installed automatically, including 32-bit libraries for Steam." }
     Card { heading: "Tuned out of the box"; body: "zram compressed swap, the right I/O scheduler per drive, BBR networking, ananicy-cpp process priorities and btrfs with zstd compression." }
+    Card { heading: "Ready for anti-cheat games"; body: "Turned on anti-cheat? After the first start, open Set up anti-cheat to get Fortnite and other Easy Anti-Cheat games working." }
     Card { heading: "The whole Arch world"; body: "Use pacman, the AUR with paru, and Flatpak. Everything you build yourself is compiled with -march=native." }
 
     function onActivate() { presentation.currentSlide = 0; }

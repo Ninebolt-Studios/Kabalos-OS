@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Writes a pacman.conf that puts CPU-optimized repositories first.
 # Usage: kabalos-pacman-conf <znver4|v4|v3|generic|arch> > pacman.conf
-# "arch" means plain Arch Linux packages only.
+# "arch" means no CachyOS repositories. The Kabalos repository (our kernel)
+# is always first; set KABALOS_REPO=0 to leave it out.
 set -eu
 level=${1:-$(kabalos-cpu-level)}
 cachy=https://mirror.cachyos.org/repo
@@ -30,6 +31,10 @@ SigLevel    = Required DatabaseOptional
 LocalFileSigLevel = Optional
 
 CONF
+
+if [[ ${KABALOS_REPO:-1} != 0 ]]; then
+    printf '[kabalos]\nServer = https://github.com/Ninebolt-Studios/Kabalos-OS/releases/download/repo\n\n'
+fi
 
 if [[ $level != arch ]]; then
     if [[ -n $sfx ]]; then

@@ -1,0 +1,74 @@
+name: Build Kabalos kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      pkgrel:
+        description: "Package release number (raise it when only kabalos.config changed)"
+        default: "1"
+      force:
+        description: "Build even if this version is already published"
+        type: boolean
+        default: false
+  push:
+    paths:
+      - "kernel/kabalos.config"
+      - "kernel/linux-kabalos/PKGBUILD.in"
+      - "kernel/*.sh"
+      - ".github/workflows/kernel.yml"
+  schedule:
+    - cron: "41 2 * * *"   # daily: picks up new Arch kernel releases
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kernel
+  cancel-in-progress: false
+
+jobs:
+  kernel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the newest kernel
+        id: v
+        run: |
+          kernel/update.sh "${{ inputs.pkgrel || '1' }}" || [ $? -eq 3 ]
+          ver="$(sed -n 's/^pkgver=//p' kernel/linux-kabalos/PKGBUILD)-$(sed -n 's/^pkgrel=//p' kernel/linux-kabalos/PKGBUILD)"
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          have=$(gh release view repo --json assets -q '.assets[].name' 2>/dev/null | grep -c "^linux-kabalos-$ver-x86_64.pkg.tar.zst$" || true)
+          if [ "$have" = 1 ] && [ "${{ inputs.force }}" != "true" ] && [ "${{ github.event_name }}" != "push" ]; then
+            echo "linux-kabalos $ver is already published"; echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Free disk space
+        if: steps.v.outputs.skip != 'true'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Build linux-kabalos ${{ steps.v.outputs.ver }}
+        if: steps.v.outputs.skip != 'true'
+        env:
+          KABALOS_SIGNING_KEY: ${{ secrets.KABALOS_SIGNING_KEY }}
+        run: |
+          docker run --rm -v "$PWD:/src" -e KABALOS_SIGNING_KEY archlinux:latest /src/kernel/build.sh
+          sudo chown -R "$USER" kernel/out
+
+      - name: Publish to the Kabalos package repository
+        if: steps.v.outputs.skip != 'true'
+        run: |
+          gh release view repo >/dev/null 2>&1 || gh release create repo --latest=false \
+            --title "Kabalos OS package repository" \
+            --notes "pacman repository for Kabalos OS (x86_64). Server = https://github.com/${{ github.repository }}/releases/download/repo"
+          cd kernel/out
+          new=$(ls *.pkg.tar.zst *.pkg.tar.zst.sig kabalos.db kabalos.files kabalos.db.tar.gz kabalos.files.tar.gz \
+                   kabalos.db.sig kabalos.files.sig kabalos.db.tar.gz.sig kabalos.files.tar.gz.sig 2>/dev/null)
+          # upload first, then remove what the new database no longer lists
+          gh release upload repo --clobber $new
+          for a in $(gh release view repo --json assets -q '.assets[].name'); do
+            grep -qxF "$a" <<<"$new" || gh release delete-asset repo "$a" -y
+          done
