@@ -14,6 +14,7 @@ CACHYOS_KEY=F3B607488DB35A47
 AUR_PACKAGES=(ckbcomp calamares)
 
 log() { printf '\e[1;36m==> %s\e[0m\n' "$*"; }
+die() { printf '\e[1;31m==> %s\e[0m\n' "$*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || { echo "Run as root."; exit 1; }
 [[ -f /etc/arch-release ]] || { echo "Run on Arch Linux (or in an archlinux container)."; exit 1; }
 
@@ -28,6 +29,28 @@ pacman-key --lsign-key "$CACHYOS_KEY"
 rm -rf "$WORK"
 mkdir -p "$WORK/localrepo" "$WORK/aur" "$OUT"
 
+# Calamares from the AUR, with two Kabalos changes:
+#  - keep the packagechooser module (the AUR package skips it; our Desktop,
+#    Kernel, Boot loader, Anti-cheat and DNS pages need it)
+#  - a search box on the Apps page (calamares/netinstall-search.py). If that
+#    patch doesn't apply or build, the standard Apps page is built instead.
+build_calamares() {
+    local dir=$1 src
+    sed -i '/^[[:space:]]*packagechooser$/d' "$dir/PKGBUILD"
+    grep -qE '^[[:space:]]*packagechooser$' "$dir/PKGBUILD" && die "could not enable packagechooser in calamares"
+    pacman -S --needed --noconfirm python >/dev/null
+    ( cd "$dir" && sudo -u builder makepkg -so --noconfirm --needed --skippgpcheck )
+    src=$(find "$dir/src" -maxdepth 1 -type d -name 'calamares-*' | head -n1)
+    if [[ -n $src ]] && sudo -u builder python3 "$HERE/calamares/netinstall-search.py" "$src" \
+        && ( cd "$dir" && sudo -u builder makepkg -ei --noconfirm --needed --skippgpcheck ); then
+        log "calamares built with the Apps search box"
+    else
+        log "warning: Apps search box didn't build; building the standard Calamares"
+        ( cd "$dir" && rm -rf src pkg ./*.pkg.tar.zst \
+            && sudo -u builder makepkg -si --noconfirm --needed --skippgpcheck )
+    fi
+}
+
 # ---------------------------------------------------------------- AUR
 log "Building installer packages from the AUR: ${AUR_PACKAGES[*]}"
 id builder &>/dev/null || useradd -m builder
@@ -35,7 +58,11 @@ echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/99-builder
 chown builder: "$WORK/aur"
 for pkg in "${AUR_PACKAGES[@]}"; do
     sudo -u builder git clone --depth 1 "https://aur.archlinux.org/$pkg.git" "$WORK/aur/$pkg"
-    ( cd "$WORK/aur/$pkg" && sudo -u builder makepkg -si --noconfirm --needed --skippgpcheck )
+    if [[ $pkg == calamares ]]; then
+        build_calamares "$WORK/aur/$pkg"
+    else
+        ( cd "$WORK/aur/$pkg" && sudo -u builder makepkg -si --noconfirm --needed --skippgpcheck )
+    fi
     cp "$WORK/aur/$pkg"/*.pkg.tar.zst "$WORK/localrepo/"
 done
 repo-add "$WORK/localrepo/kabalos-local.db.tar.gz" "$WORK/localrepo/"*.pkg.tar.zst

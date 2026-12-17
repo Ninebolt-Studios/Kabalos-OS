@@ -65,6 +65,7 @@ automatic GPU drivers, a choice of 13 desktops and 4 boot loaders.
 ### How an install runs
 
 1. Welcome, locale, keyboard, then the **Desktop**, **Kernel**, **Boot loader**, **Anti-cheat** and **DNS** pages
+   (later, after user setup, an optional **Apps** page with a search box: games, browsers, chat, media, office, dev tools)
 2. Partitioning and user setup
 3. `kabalos-pacstrap`: ranks mirrors, picks the CPU level, and runs pacstrap for the base system
 4. Calamares installs the chosen desktop; `kabalos-kernel` installs the chosen kernel (falling back to linux-zen
