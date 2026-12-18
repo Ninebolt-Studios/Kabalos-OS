@@ -109,13 +109,17 @@ install -Dm644 "$HERE/branding/logo.svg" "$P/airootfs/usr/share/icons/hicolor/sc
 TI=$P/airootfs/usr/share/kabalos/target/usr/share/icons
 mkdir -p "$TI"
 cp -r "$P/airootfs/usr/share/icons/hicolor" "$TI/"
+# "kabalos" (dark look) builds on Breeze Dark, whose icons are light so they show
+# on dark panels; "kabalos-light" builds on Breeze. kabalos-theme switches them.
 for d in "$P/airootfs/usr/share/icons" "$TI"; do
-    install -d "$d/kabalos/scalable/places"
-    cat > "$d/kabalos/index.theme" <<THEME
+  for it in kabalos:breeze-dark,breeze,hicolor:Kabalos kabalos-light:breeze,hicolor:"Kabalos Light"; do
+    IFS=: read -r iname inherits ititle <<<"$it"
+    install -d "$d/$iname/scalable/places"
+    cat > "$d/$iname/index.theme" <<THEME
 [Icon Theme]
-Name=Kabalos
+Name=$ititle
 Comment=Breeze with the Kabalos OS logo
-Inherits=breeze,hicolor
+Inherits=$inherits
 Directories=scalable/places
 
 [scalable/places]
@@ -127,8 +131,9 @@ Context=Places
 THEME
     for n in start-here start-here-symbolic start-here-kde start-here-kde-symbolic \
              start-here-kde-plasma start-here-kde-plasma-symbolic distributor-logo distributor-logo-symbolic; do
-        install -m644 "$HERE/branding/logo.svg" "$d/kabalos/scalable/places/$n.svg"
+        install -m644 "$HERE/branding/logo.svg" "$d/$iname/scalable/places/$n.svg"
     done
+  done
 done
 # fastfetch logo (made by branding/make-fastfetch-logo.py)
 install -Dm644 "$HERE/branding/fastfetch-logo.txt" "$P/airootfs/usr/share/kabalos/target/usr/share/kabalos/fastfetch/logo.txt"

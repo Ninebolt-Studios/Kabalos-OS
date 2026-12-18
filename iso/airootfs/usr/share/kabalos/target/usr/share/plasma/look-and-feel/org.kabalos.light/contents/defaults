@@ -5,7 +5,7 @@ widgetStyle=Breeze
 ColorScheme=KabalosLight
 
 [kdeglobals][Icons]
-Theme=kabalos
+Theme=kabalos-light
 
 [plasmarc][Theme]
 name=breeze-light

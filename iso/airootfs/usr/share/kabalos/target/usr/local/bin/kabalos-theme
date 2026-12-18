@@ -37,6 +37,12 @@ apply() {
         if [[ $t == dark ]]; then plasma-apply-desktoptheme breeze-dark >/dev/null 2>&1
         else plasma-apply-desktoptheme breeze-light >/dev/null 2>&1; fi
         [[ -n $img ]] && plasma-apply-wallpaperimage "$img" >/dev/null 2>&1
+        # light icons on the dark look, dark icons on the light look
+        local icons=kabalos; [[ $t == light ]] && icons=kabalos-light
+        [[ -d /usr/share/icons/$icons ]] || icons=breeze-dark
+        [[ $t == light && $icons == breeze-dark ]] && icons=breeze
+        if [[ -x /usr/lib/plasma-changeicons ]]; then /usr/lib/plasma-changeicons "$icons" >/dev/null 2>&1
+        elif have kwriteconfig6; then kwriteconfig6 --file kdeglobals --group Icons --key Theme "$icons"; fi
         if have kwriteconfig6; then
             kwriteconfig6 --file konsolerc --group "Desktop Entry" --key DefaultProfile "Kabalos ${t^}.profile"
             kwriteconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage "org.kabalos.${t}"
