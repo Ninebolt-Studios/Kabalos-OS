@@ -3,7 +3,7 @@ componentName: kabalos
 welcomeStyleCalamares: false
 welcomeExpandingLogo: true
 windowExpanding: normal
-windowSize: 1100px,700px
+windowSize: 1024px,640px
 windowPlacement: center
 sidebar: widget
 navigation: widget

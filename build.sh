@@ -41,6 +41,15 @@ build_calamares() {
     pacman -S --needed --noconfirm python >/dev/null
     ( cd "$dir" && sudo -u builder makepkg -so --noconfirm --needed --skippgpcheck )
     src=$(find "$dir/src" -maxdepth 1 -type d -name 'calamares-*' | head -n1)
+    # kpmcore 26 calls btrfs "Btrfs", but Calamares' fstab, initcpiocfg and
+    # bootloader steps look for "btrfs": hand them lowercase names.
+    if grep -q 'return FileSystem::nameForType( t, { QStringLiteral( "C" ) } );' "$src/src/libcalamares/partition/FileSystem.cpp"; then
+        sed -i 's/return FileSystem::nameForType( t, { QStringLiteral( "C" ) } );/return FileSystem::nameForType( t, { QStringLiteral( "C" ) } ).toLower();/' \
+            "$src/src/libcalamares/partition/FileSystem.cpp"
+        log "calamares: filesystem names lowercased"
+    else
+        log "warning: calamares filesystem-name fix did not apply"
+    fi
     if [[ -n $src ]] && sudo -u builder python3 "$HERE/calamares/netinstall-search.py" "$src" \
         && ( cd "$dir" && sudo -u builder makepkg -ei --noconfirm --needed --skippgpcheck ); then
         log "calamares built with the Apps search box"
