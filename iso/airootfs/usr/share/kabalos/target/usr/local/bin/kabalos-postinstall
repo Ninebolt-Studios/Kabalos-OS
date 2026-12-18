@@ -72,6 +72,9 @@ fi
 
 # ---------------- branding ----------------
 install -m644 /etc/kabalos/os-release /etc/os-release
+# fastfetch with the Kabalos logo when a terminal opens (bash)
+grep -q '/etc/kabalos/bashrc' /etc/bash.bashrc 2>/dev/null \
+    || echo '[[ -r /etc/kabalos/bashrc ]] && . /etc/kabalos/bashrc' >> /etc/bash.bashrc
 
 if (( rebuild_initramfs )); then mkinitcpio -P; fi
 

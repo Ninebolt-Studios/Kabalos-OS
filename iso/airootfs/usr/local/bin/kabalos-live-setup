@@ -7,4 +7,6 @@ if ! id liveuser &>/dev/null; then
 fi
 echo 'liveuser ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/10-liveuser
 chmod 440 /etc/sudoers.d/10-liveuser
+grep -q '/etc/kabalos/bashrc' /etc/bash.bashrc \
+    || echo '[[ -r /etc/kabalos/bashrc ]] && . /etc/kabalos/bashrc' >> /etc/bash.bashrc
 chmod +x /home/liveuser/Desktop/*.desktop 2>/dev/null || true

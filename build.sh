@@ -102,6 +102,35 @@ for s in 48 64 128 256; do
     rsvg-convert -w $s -h $s "$HERE/branding/logo.svg" -o "$P/airootfs/usr/share/icons/hicolor/${s}x${s}/apps/kabalos.png"
 done
 install -Dm644 "$HERE/branding/logo.svg" "$P/airootfs/usr/share/icons/hicolor/scalable/apps/kabalos.svg"
+# the installed system gets the same icons, plus the "kabalos" icon theme:
+# Breeze with our logo as the app menu (start-here) button, like CachyOS
+TI=$P/airootfs/usr/share/kabalos/target/usr/share/icons
+mkdir -p "$TI"
+cp -r "$P/airootfs/usr/share/icons/hicolor" "$TI/"
+for d in "$P/airootfs/usr/share/icons" "$TI"; do
+    install -d "$d/kabalos/scalable/places"
+    cat > "$d/kabalos/index.theme" <<THEME
+[Icon Theme]
+Name=Kabalos
+Comment=Breeze with the Kabalos OS logo
+Inherits=breeze,hicolor
+Directories=scalable/places
+
+[scalable/places]
+Size=48
+MinSize=8
+MaxSize=512
+Type=Scalable
+Context=Places
+THEME
+    for n in start-here start-here-symbolic start-here-kde start-here-kde-symbolic \
+             start-here-kde-plasma start-here-kde-plasma-symbolic distributor-logo distributor-logo-symbolic; do
+        install -m644 "$HERE/branding/logo.svg" "$d/kabalos/scalable/places/$n.svg"
+    done
+done
+# fastfetch logo (made by branding/make-fastfetch-logo.py)
+install -Dm644 "$HERE/branding/fastfetch-logo.txt" "$P/airootfs/usr/share/kabalos/target/usr/share/kabalos/fastfetch/logo.txt"
+install -Dm644 "$HERE/branding/fastfetch-logo.txt" "$P/airootfs/usr/share/kabalos/fastfetch/logo.txt"
 
 # enabled services in the live system
 W=$P/airootfs/etc/systemd/system

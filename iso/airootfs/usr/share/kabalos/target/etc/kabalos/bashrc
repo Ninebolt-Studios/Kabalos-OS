@@ -1,0 +1,8 @@
+# Kabalos OS: show the logo and system info when a terminal opens.
+# Turn it off for yourself with:  touch ~/.config/kabalos-no-fastfetch
+if [[ $- == *i* && -t 1 && -z ${KABALOS_FASTFETCH_SHOWN-} && $TERM != linux ]] \
+   && command -v fastfetch >/dev/null \
+   && [[ ! -e ${XDG_CONFIG_HOME:-$HOME/.config}/kabalos-no-fastfetch ]]; then
+    export KABALOS_FASTFETCH_SHOWN=1   # once per terminal, not again in nested shells
+    fastfetch
+fi

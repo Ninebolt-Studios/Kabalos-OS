@@ -1,7 +1,30 @@
 #!/usr/bin/env bash
 # Starts Calamares as root while keeping the live desktop session.
+# - Internet first: the installer downloads the whole system, and it picks
+#   your time zone from your internet address when it starts. Started
+#   offline it could only guess (New York), so if there is no connection
+#   yet, the Wi-Fi settings open and the installer starts once you're online.
 # - X11 (through Xwayland): Calamares running as root crashes on some pages
 #   when it talks to the Wayland compositor directly.
 # - Software Qt Quick rendering: without 3D acceleration (VirtualBox, QEMU,
 #   some older GPUs) the installer window otherwise stays blank.
+online() { curl -fsS -m 6 -o /dev/null https://geoip.kde.org/v1/calamares; }
+notify() {
+    gdbus call --session --dest org.freedesktop.Notifications \
+        --object-path /org/freedesktop/Notifications \
+        --method org.freedesktop.Notifications.Notify \
+        "Kabalos OS" 0 kabalos "$1" "$2" [] {} 0 >/dev/null 2>&1 || true
+}
+
+nm-online -q -t 15 2>/dev/null   # give a cable or saved Wi-Fi a moment to connect
+if ! online; then
+    notify "Connect to the internet" "Pick your Wi-Fi network. The installer starts by itself once you're online."
+    if command -v kcmshell6 >/dev/null; then
+        kcmshell6 kcm_networkmanagement &>/dev/null & kcm=$!
+        # wait until online, or until the window is closed
+        while kill -0 "$kcm" 2>/dev/null && ! online; do sleep 2; done
+        kill "$kcm" 2>/dev/null
+    fi
+fi
+
 exec sudo -E env QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software calamares -d "$@" 2>&1 | tee /tmp/kabalos-installer.log
