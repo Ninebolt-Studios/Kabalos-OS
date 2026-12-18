@@ -361,7 +361,7 @@ const hubfeats=[
  ['bolt','Game mode and Lite mode','Game mode gives games full CPU speed and pauses background work, by itself while a game runs. Lite mode turns off background extras to save RAM on smaller PCs.'],
  ['bat','Battery saver','On laptops Kabalos switches to power-saver when you unplug and back when you plug in.'],
  ['gpu','Drivers and kernels','Switch graphics drivers, add ROCm or CUDA, and install, remove or pick your default kernel with one click.'],
- ['store','App store','Popular apps like Discord, Spotify, OBS and Blender, sorted by category. Search, click Install, done. No package names needed.'],
+ ['store','App store','Over 130 apps in ten categories, from Discord, OBS and Blender to privacy browsers like LibreWolf, Ungoogled Chromium, Brave, Zen and Mullvad Browser. Search, click Install, done.'],
  ['shield','Secure Boot made easy','Dual booting with another Linux that uses Secure Boot? Kabalos finds its keys and signs itself with them, so you never reset your firmware. Updates are signed automatically.'],
  ['doc','Kabalos doctor','Finds common problems, like a broken keyring, old mirrors, a full disk, a missing driver or unsigned boot files, and fixes them.'],
  ['paint','Dark, light or automatic','Kabalos Dark and Kabalos Light with matching wallpapers, Konsole colors, login screen, boot splash and themed rEFInd, Limine and GRUB boot menus.']
@@ -404,7 +404,7 @@ const qs=[
  ['Does it work with NVIDIA?','Yes. RTX cards and the GTX 16 series get NVIDIA\'s open kernel modules automatically. Older NVIDIA cards use the open-source nouveau driver.'],
  ['Is the kernel from CachyOS?','We have our own: linux-kabalos is built by us from the Arch Linux kernel with the BORE scheduler and our own tuning, and it is the default. Optimized packages and kernels come from the CachyOS project, and we offer their kernel too: pick it in the installer if you prefer it.'],
  ['Can I change my DNS after installing?','Yes. Run kabalos-dns list to see the choices and sudo kabalos-dns set cloudflare (or google, quad9, adguard, mullvad, auto) to switch.'],
- ['Can I play Fortnite?','Yes, on PCs with UEFI, TPM 2.0 and Secure Boot. Epic\'s anti-cheat only accepts kernels signed with a key it trusts, so Kabalos OS adds a second boot entry with CachyOS\'s Epic-trusted anti-cheat kernel. Choose anti-cheat in the installer, or run kabalos-anticheat setup later, and it walks you through Secure Boot. Your normal kernel stays the default.'],
+ ['Can I play Fortnite?','Yes, on PCs with UEFI, TPM 2.0 and Secure Boot. Epic\'s anti-cheat only accepts kernels signed with a key it trusts, so Kabalos OS adds a second boot entry with CachyOS\'s Epic-trusted anti-cheat kernel. Choose anti-cheat in the installer, or run kabalos-anticheat setup later, and it walks you through Secure Boot. Our linux-kabalos kernel stays the default for everything else: when you want to play Fortnite, restart and pick the anti-cheat entry in the boot menu.'],
  ['Can I dual-boot with Windows?','Yes. Choose "Install alongside" in the installer. GRUB and rEFInd detect Windows automatically; with Limine or systemd-boot, use your PC\'s boot menu to pick Windows.'],
  ['Why does the installer need internet?','It downloads the newest packages built for your CPU instead of copying an older generic image, so your system is up to date from the first boot.'],
  ['How do I update?','Open Kabalos Hub and click Update, or run kabalos-update in a terminal. kabalos-update --check lists what is waiting, and --clean also clears old packages.'],
