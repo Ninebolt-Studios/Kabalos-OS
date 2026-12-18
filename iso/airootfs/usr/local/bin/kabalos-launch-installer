@@ -8,6 +8,7 @@
 #   when it talks to the Wayland compositor directly.
 # - Software Qt Quick rendering: without 3D acceleration (VirtualBox, QEMU,
 #   some older GPUs) the installer window otherwise stays blank.
+# - No sleep while it runs (see below).
 online() { curl -fsS -m 6 -o /dev/null https://geoip.kde.org/v1/calamares; }
 notify() {
     gdbus call --session --dest org.freedesktop.Notifications \
@@ -27,4 +28,10 @@ if ! online; then
     fi
 fi
 
-exec sudo -E env QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software calamares -d "$@" 2>&1 | tee /tmp/kabalos-installer.log
+# Keep the PC awake while installing: sleeping (idle timer, closing the lid,
+# the power key) drops Wi-Fi in the middle of the download and fails the install.
+# If the lock is refused, start the installer anyway.
+inhibit=(systemd-inhibit --what=sleep:idle:handle-lid-switch:handle-suspend-key:handle-hibernate-key
+         --who="Kabalos OS installer" --why="Installing Kabalos OS" --mode=block)
+command -v systemd-inhibit >/dev/null && "${inhibit[@]}" true 2>/dev/null || inhibit=()
+"${inhibit[@]}" sudo -E env QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software calamares -d "$@" 2>&1 | tee /tmp/kabalos-installer.log

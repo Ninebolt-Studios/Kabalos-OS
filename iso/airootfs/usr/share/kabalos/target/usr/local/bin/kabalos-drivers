@@ -3,6 +3,9 @@
 #
 #   kabalos-drivers status [--plain]    graphics cards and the drivers they use
 #   kabalos-drivers auto                install the recommended drivers for this PC
+#   kabalos-drivers base                only the graphics libraries (Mesa/Vulkan, 32-bit too);
+#                                       the installer runs this before any apps, so a game app
+#                                       never makes pacman pick a test driver such as mesa-git
 #   kabalos-drivers install <choice>    install one of:
 #       nvidia-open     NVIDIA's open kernel modules (GTX 16 / RTX 20 and newer)
 #       nvidia-legacy   NVIDIA 580 series (GTX 900 / 10 series, from the AUR)
@@ -62,7 +65,7 @@ install_nouveau() {
         k_installed "$p" && remove+=("$p")
     done
     (( ${#remove[@]} )) && pacman -Rns --noconfirm "${remove[@]}"
-    pacman -S --needed --noconfirm mesa lib32-mesa vulkan-nouveau || k_die "could not install nouveau"
+    pacman -S --needed --noconfirm mesa lib32-mesa vulkan-nouveau lib32-vulkan-nouveau || k_die "could not install nouveau"
     initramfs_with_kms
     rebuild
 }
@@ -81,12 +84,25 @@ cmd_auto() {
     if has_vendor 10de; then
         if (( $(nvidia_newest_id) >= 0x1e00 )); then install_nvidia_open
         else k_info "older NVIDIA card: using the open-source nouveau driver"
-             pacman -S --needed --noconfirm mesa lib32-mesa vulkan-nouveau
+             pacman -S --needed --noconfirm mesa lib32-mesa vulkan-nouveau lib32-vulkan-nouveau
         fi
     fi
     has_vendor '1002|1022' && install_mesa amd
     has_vendor 8086 && install_mesa intel
     true
+}
+
+# Graphics libraries only: no kernel modules, no boot image changes. Every package
+# is named, so pacman never has to choose a "vulkan-driver" itself (it would take
+# the first one listed, mesa-git from the CachyOS repositories).
+cmd_base() {
+    local p=(mesa lib32-mesa vulkan-icd-loader lib32-vulkan-icd-loader)
+    has_vendor '1002|1022' && p+=(vulkan-radeon lib32-vulkan-radeon)
+    has_vendor 8086 && p+=(vulkan-intel lib32-vulkan-intel)
+    has_vendor 10de && p+=(vulkan-nouveau lib32-vulkan-nouveau)   # NVIDIA's own driver comes with "auto"
+    (( ${#p[@]} == 4 )) && p+=(vulkan-swrast lib32-vulkan-swrast)   # virtual machines and unknown cards
+    k_step "Graphics libraries: ${p[*]}"
+    pacman -S --needed --noconfirm "${p[@]}"
 }
 
 cmd_status() {
@@ -121,6 +137,7 @@ cmd_status() {
 case ${1:-} in
     status) shift; cmd_status "$@" ;;
     auto) k_need_root; cmd_auto ;;
+    base) k_need_root; cmd_base ;;
     install)
         k_need_root
         case ${2:-} in

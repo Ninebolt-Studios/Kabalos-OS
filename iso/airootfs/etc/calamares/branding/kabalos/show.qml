@@ -6,6 +6,16 @@ Presentation {
 
     function nextSlide() { presentation.goToNextSlide(); }
 
+    // paint the whole slideshow area, not just the slide, so no light frame shows around it
+    Rectangle {
+        anchors.fill: parent
+        z: -1
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#0a1215" }
+            GradientStop { position: 1.0; color: "#0f2a30" }
+        }
+    }
+
     Timer {
         interval: 7000
         running: presentation.activatedInCalamares
@@ -16,12 +26,8 @@ Presentation {
     component Card: Slide {
         property string heading
         property string body
-        Rectangle {
+        Item {
             anchors.fill: parent
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "#0a1215" }
-                GradientStop { position: 1.0; color: "#0f2a30" }
-            }
             Column {
                 anchors.centerIn: parent
                 width: parent.width * 0.75

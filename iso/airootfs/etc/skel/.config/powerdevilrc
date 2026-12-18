@@ -1,0 +1,21 @@
+# Live session: never sleep or blank the screen by itself, so an install
+# is never cut off halfway (the installer also blocks sleep while it runs)
+[AC][SuspendAndShutdown]
+AutoSuspendAction=0
+LidAction=0
+
+[AC][Display]
+DimDisplayWhenIdle=false
+TurnOffDisplayWhenIdle=false
+
+[Battery][SuspendAndShutdown]
+AutoSuspendAction=0
+LidAction=0
+
+[Battery][Display]
+DimDisplayWhenIdle=false
+TurnOffDisplayWhenIdle=false
+
+[LowBattery][SuspendAndShutdown]
+AutoSuspendAction=0
+LidAction=0

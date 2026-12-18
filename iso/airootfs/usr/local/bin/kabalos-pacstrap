@@ -50,6 +50,20 @@ cp -a /usr/share/kabalos/target/. "$ROOT/"
 chmod 755 "$ROOT"/usr/local/bin/kabalos* "$ROOT"/usr/local/lib/kabalos/hub-root
 mkdir -p "$ROOT/etc/kabalos"
 
+# The installer's next steps (apps, desktop, kernel) run pacman in a plain chroot,
+# before its network step copies DNS settings over; pacstrap leaves an empty
+# resolv.conf, so give the new system working name servers until then.
+dns_for_chroot() {
+    local f
+    for f in /run/systemd/resolve/resolv.conf /run/NetworkManager/resolv.conf /etc/resolv.conf; do
+        if [[ -r $f ]] && grep -q '^nameserver' "$f"; then grep '^nameserver' "$f"; return; fi
+    done
+    printf 'nameserver 1.1.1.1\nnameserver 9.9.9.9\n'
+}
+rm -f "$ROOT/etc/resolv.conf"
+dns_for_chroot > "$ROOT/etc/resolv.conf"
+log "name servers for the install: $(awk '{print $2}' "$ROOT/etc/resolv.conf" | paste -sd' ')"
+
 arch-chroot "$ROOT" pacman-key --init
 arch-chroot "$ROOT" pacman-key --populate archlinux kabalos $([[ $level != arch ]] && echo cachyos)
 
@@ -58,4 +72,11 @@ if [[ $level != arch ]]; then
     arch-chroot "$ROOT" pacman -S --needed --noconfirm ananicy-cpp cachyos-ananicy-rules paru \
         || log "warning: optional CachyOS extras could not be installed"
 fi
+
+# 6. Graphics libraries for this PC's GPU, before the desktop and apps are installed:
+#    a game app (Steam, Lutris, ...) needs a Vulkan driver, and if none is installed
+#    pacman takes the first one listed, the experimental mesa-git, which then clashes
+#    with Mesa and the app is skipped. The full driver setup comes at the end.
+arch-chroot "$ROOT" /usr/local/bin/kabalos-drivers base \
+    || log "warning: graphics libraries could not be installed now; they are installed at the end"
 log "done"
