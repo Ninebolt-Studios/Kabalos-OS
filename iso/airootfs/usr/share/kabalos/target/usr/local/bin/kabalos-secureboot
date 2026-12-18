@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# kabalos-secureboot: Secure Boot with your own keys (needed for Fortnite / Easy Anti-Cheat).
+#
+#   kabalos-secureboot status [--plain]   is Secure Boot on, are there keys, is everything signed
+#   kabalos-secureboot find-keys          look for keys of another Linux on this PC (dual boot)
+#   kabalos-secureboot import <device>    use those keys here (e.g. /dev/nvme0n1p2)
+#   kabalos-secureboot create             make new keys and put them in the firmware
+#                                         (only when the firmware is in Setup Mode)
+#   kabalos-secureboot sign               sign the boot loader and kernels
+#
+# Dual boot with another Linux that already uses Secure Boot (like CachyOS)? Use
+# "import": both systems then share the keys the firmware already trusts, and
+# you never have to reset the firmware's keys.
+set -uo pipefail
+. /usr/local/lib/kabalos/common.sh
+
+SB=/var/lib/sbctl
+EFIVARS=/sys/firmware/efi/efivars
+GV=8be4df61-93ca-11d2-aa0d-00e098032b8c
+PROBE=/run/kabalos/sb-probe
+
+efivar_byte() { [[ -r $EFIVARS/$1-$GV ]] && od -An -t u1 -j 4 -N 1 "$EFIVARS/$1-$GV" 2>/dev/null | tr -d ' '; }
+sb_on()      { [[ $(efivar_byte SecureBoot) == 1 ]]; }
+setup_mode() { [[ $(efivar_byte SetupMode) == 1 ]]; }
+have_keys()  { [[ -f $SB/keys/db/db.key || -f /etc/kabalos/secureboot-keys ]]; }
+esp() { local p; for p in /boot /efi /boot/efi; do [[ $(findmnt -no FSTYPE "$p" 2>/dev/null) == vfat ]] && { echo "$p"; return; }; done; return 1; }
+
+to_sign() {   # boot files that must carry our signature
+    local e f; e=$(esp) || return 0
+    find "$e" -type f -iname '*.efi' 2>/dev/null | grep -viE '/EFI/(Microsoft|cachyos-eac)/' || true
+    for f in "$e"/vmlinuz-* /boot/vmlinuz-* "$e"/kabalos-undo/vmlinuz; do
+        # the anti-cheat kernel is signed by CachyOS, leave it alone
+        [[ -f $f && $f != *.png && $f != *-eac ]] && echo "$f"
+    done
+    true
+}
+unsigned_count() {
+    k_have sbverify || { echo "?"; return; }
+    local n=0 f
+    while read -r f; do
+        [[ -z $f ]] && continue
+        grep -q 'signature 1' <<<"$(sbverify --list "$f" 2>/dev/null)" || n=$((n + 1))
+    done < <(to_sign | sort -u)
+    echo "$n"
+}
+
+cmd_status() {
+    local plain=0; [[ ${1:-} == --plain ]] && plain=1
+    local uefi=no on=no setup=no keys=no tool=no
+    [[ -d /sys/firmware/efi ]] && uefi=yes
+    sb_on && on=yes; setup_mode && setup=yes; have_keys && keys=yes; k_have sbctl && tool=yes
+    if (( plain )); then
+        printf 'uefi=%s\nsecureboot=%s\nsetupmode=%s\nkeys=%s\nsbctl=%s\n' "$uefi" "$on" "$setup" "$keys" "$tool"
+        (( EUID == 0 )) && printf 'unsigned=%s\n' "$(unsigned_count)"
+        return
+    fi
+    echo "UEFI:        $uefi"
+    echo "Secure Boot: $on$([[ $setup == yes ]] && echo ' (firmware is in Setup Mode)')"
+    echo "Keys:        $keys"
+    (( EUID == 0 )) && echo "Unsigned boot files: $(unsigned_count)"
+    if [[ $on == no ]]; then
+        echo
+        if [[ $keys == yes ]]; then echo "Next: sudo kabalos-secureboot sign, then turn Secure Boot on in the firmware settings."
+        else echo "Next: sudo kabalos-secureboot find-keys (dual boot) or sudo kabalos-secureboot create"
+        fi
+    fi
+}
+
+probe_mount() {   # <device> → mounts it read-only at $PROBE, prints the system root inside
+    local dev=$1 fs
+    mkdir -p "$PROBE"; umount -R "$PROBE" 2>/dev/null
+    fs=$(lsblk -no FSTYPE "$dev" 2>/dev/null | head -n1)
+    case $fs in
+        btrfs)
+            mount -o ro,subvol=@ "$dev" "$PROBE" 2>/dev/null || mount -o ro "$dev" "$PROBE" 2>/dev/null || return 1 ;;
+        ext4|ext3|xfs|f2fs) mount -o ro "$dev" "$PROBE" 2>/dev/null || return 1 ;;
+        *) return 1 ;;
+    esac
+    echo "$PROBE"
+}
+keys_in() {   # <root> → path of an sbctl key folder
+    local r=$1 d
+    for d in "$r/var/lib/sbctl" "$r/usr/share/secureboot"; do
+        [[ -f $d/keys/db/db.key && -f $d/keys/db/db.pem ]] && { echo "$d"; return 0; }
+    done
+    return 1
+}
+
+cmd_find_keys() {
+    k_need_root
+    local fs type root src dev here found=0 osname
+    here=$(findmnt -no SOURCE /); here=${here%%[*}
+    while read -r dev type fs; do
+        [[ $type == part || $type == crypt || $type == lvm ]] || continue
+        [[ $dev == "$here" ]] && continue
+        case $fs in btrfs|ext4|ext3|xfs|f2fs) ;; *) continue ;; esac
+        root=$(probe_mount "$dev") || continue
+        if src=$(keys_in "$root"); then
+            osname=$(sed -n 's/^PRETTY_NAME=//p' "$root/etc/os-release" 2>/dev/null | tr -d '"')
+            printf 'found\t%s\t%s\n' "$dev" "${osname:-Linux}"
+            found=1
+        fi
+        umount -R "$PROBE" 2>/dev/null
+    done < <(lsblk -rpno NAME,TYPE,FSTYPE)
+    (( found )) || echo "none"
+}
+
+cmd_import() {
+    local dev=${1:?usage: kabalos-secureboot import <device>} root src
+    k_need_root
+    root=$(probe_mount "$dev") || k_die "could not open $dev"
+    src=$(keys_in "$root") || { umount -R "$PROBE"; k_die "no Secure Boot keys on $dev"; }
+    k_step "Copying the Secure Boot keys from $dev"
+    if [[ -d $SB/keys ]]; then mv "$SB" "$SB.before-import-$(date +%s)"; fi
+    install -dm700 "$SB"
+    cp -a "$src/keys" "$SB/"
+    [[ -f $src/GUID ]] && cp -a "$src/GUID" "$SB/GUID"
+    chmod -R go-rwx "$SB"
+    umount -R "$PROBE"
+    mkdir -p /etc/kabalos; echo "imported from $dev" > /etc/kabalos/secureboot-keys
+    k_info "keys copied (the other system keeps its own copy)"
+    k_have sbctl || pacman -S --needed --noconfirm sbctl sbsigntools
+    cmd_sign
+}
+
+cmd_create() {
+    k_need_root
+    [[ -d /sys/firmware/efi ]] || k_die "Secure Boot needs a PC that starts in UEFI mode"
+    k_have sbctl || pacman -S --needed --noconfirm sbctl sbsigntools || k_die "could not install sbctl"
+    if ! setup_mode; then
+        cat <<'MSG'
+The firmware is not in Setup Mode, so new keys can't be added.
+
+  * Dual boot with another Linux that uses Secure Boot? Don't reset anything:
+    run  sudo kabalos-secureboot find-keys  and then  import  instead.
+  * Only Kabalos OS (or Windows) on this PC? In the firmware settings (UEFI/BIOS),
+    find Secure Boot and choose "Reset to Setup Mode" / "Clear Secure Boot keys",
+    then start Kabalos OS and run this again. Windows keeps working: the Microsoft
+    keys are put back.
+MSG
+        exit 1
+    fi
+    k_step "Creating your Secure Boot keys"
+    [[ -f $SB/keys/db/db.key ]] || sbctl create-keys || k_die "could not create keys"
+    k_step "Adding them to the firmware (with Microsoft's keys, for Windows and graphics cards)"
+    sbctl enroll-keys --microsoft --firmware-builtin || sbctl enroll-keys --microsoft || k_die "could not enroll the keys"
+    mkdir -p /etc/kabalos; echo "created" > /etc/kabalos/secureboot-keys
+    cmd_sign
+}
+
+cmd_sign() {
+    k_need_root
+    [[ -f $SB/keys/db/db.key ]] || k_die "no keys yet: run find-keys/import or create first"
+    k_have sbctl || pacman -S --needed --noconfirm sbctl sbsigntools || k_die "could not install sbctl"
+    k_step "Signing the boot loader and kernels"
+    local f n=0 bad=0
+    while read -r f; do
+        [[ -z $f ]] && continue
+        if sbctl sign -s "$f" >/dev/null 2>&1; then k_info "signed ${f#/boot/}"; n=$((n + 1))
+        else k_warn "could not sign $f"; bad=$((bad + 1))
+        fi
+    done < <(to_sign | sort -u)
+    # systemd-boot updates itself from this file, so sign the source too
+    local sd=/usr/lib/systemd/boot/efi/systemd-bootx64.efi
+    [[ -f $sd && $(cat /etc/kabalos/bootloader 2>/dev/null) == systemd-boot ]] && sbctl sign -s -o "$sd.signed" "$sd" >/dev/null 2>&1
+    k_step "Done: $n file(s) signed"
+    k_info "Updates are signed automatically from now on."
+    sb_on || k_info "Now restart, open the firmware settings and turn Secure Boot on. Don't reset or clear the keys."
+    (( bad == 0 ))
+}
+
+case ${1:-} in
+    status) shift; cmd_status "$@" ;;
+    find-keys) cmd_find_keys ;;
+    import) shift; cmd_import "$@" ;;
+    create) cmd_create ;;
+    sign) cmd_sign ;;
+    *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

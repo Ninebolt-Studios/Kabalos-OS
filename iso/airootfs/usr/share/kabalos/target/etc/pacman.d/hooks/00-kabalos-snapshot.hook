@@ -1,0 +1,13 @@
+# Kabalos OS: snapshot the system before packages change, so the change can be undone
+# (kabalos-snapshot restore last, Kabalos Hub, or "Undo last update" in the boot menu)
+[Trigger]
+Type = Package
+Operation = Upgrade
+Operation = Remove
+Target = *
+
+[Action]
+Description = Saving a snapshot so this update can be undone...
+When = PreTransaction
+Exec = /usr/local/bin/kabalos-snapshot create --pacman
+NeedsTargets

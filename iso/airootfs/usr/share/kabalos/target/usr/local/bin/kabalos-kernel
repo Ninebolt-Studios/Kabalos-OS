@@ -1,19 +1,101 @@
 #!/usr/bin/env bash
-# kabalos-kernel: install a kernel (and its headers) with a safe fallback.
-#   sudo kabalos-kernel install linux-kabalos|linux-cachyos|linux-zen|linux|linux-lts
-# If the chosen kernel's repository can't be reached, the Zen kernel is
-# installed instead, so the system always gets a kernel that boots.
-set -euo pipefail
-log() { echo "[kabalos-kernel] $*"; }
-[[ ${1:-} == install && -n ${2:-} ]] || { sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
-(( EUID == 0 )) || { echo "run with sudo" >&2; exit 1; }
-want=$2
-for k in "$want" linux-zen linux; do
-    if pacman -Si "$k" "$k-headers" >/dev/null 2>&1; then
-        [[ $k != "$want" ]] && log "warning: $want is not available right now, installing $k instead"
-        pacman -S --needed --noconfirm "$k" "$k-headers"
-        log "installed $k"
-        exit 0
-    fi
-done
-log "no kernel package could be found"; exit 1
+# kabalos-kernel: install, remove and choose kernels.
+#
+#   kabalos-kernel list [--plain]        kernels you can use, and which are installed
+#   kabalos-kernel install <kernel>      install a kernel and its headers
+#   kabalos-kernel remove <kernel>       remove a kernel (not the one running now)
+#   kabalos-kernel default <kernel>      start this kernel by default
+#
+# Kernels: linux-kabalos (ours, recommended), linux-cachyos, linux-zen, linux, linux-lts.
+# The Fortnite / Easy Anti-Cheat kernel is set up with kabalos-anticheat.
+# The installer uses "install --fallback": if the chosen kernel can't be
+# downloaded, the Zen kernel is installed instead so the system always boots.
+set -uo pipefail
+. /usr/local/lib/kabalos/common.sh
+
+KERNELS=(linux-kabalos linux-cachyos linux-zen linux linux-lts)
+describe() {
+    case $1 in
+        linux-kabalos) echo "Kabalos kernel: BORE scheduler, 1000 Hz, made for a smooth desktop and games" ;;
+        linux-cachyos) echo "CachyOS kernel: BORE, built with Clang for your CPU" ;;
+        linux-zen)     echo "Zen kernel: Arch Linux's desktop-tuned kernel" ;;
+        linux)         echo "Arch Linux kernel: the stock kernel" ;;
+        linux-lts)     echo "LTS kernel: long-term support, the most stable" ;;
+        linux-cachyos-eac) echo "Anti-cheat kernel for Fortnite (signed by CachyOS)" ;;
+        *) echo "$1" ;;
+    esac
+}
+running() { cat "/usr/lib/modules/$(uname -r)/pkgbase" 2>/dev/null; }
+default() { kabalos-bootloader status 2>/dev/null | sed -n 's/^default=//p'; }
+
+cmd_list() {
+    local plain=0 k inst ver run def avail
+    [[ ${1:-} == --plain ]] && plain=1
+    run=$(running); def=$(default)
+    (( plain )) || printf '%-18s %-12s %-22s %s\n' KERNEL STATE VERSION ABOUT
+    for k in "${KERNELS[@]}" $(k_installed linux-cachyos-eac && echo linux-cachyos-eac); do
+        inst=no ver=''
+        if k_installed "$k"; then inst=yes; ver=$(pacman -Q "$k" | cut -d' ' -f2)
+        else ver=$(pacman -Si "$k" 2>/dev/null | sed -n 's/^Version *: //p' | head -n1)
+        fi
+        avail=yes; [[ $inst == no && -z $ver ]] && avail=no
+        if (( plain )); then
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$k" "$inst" "$([[ $k == "$run" ]] && echo yes || echo no)" \
+                "$([[ $k == "$def" ]] && echo yes || echo no)" "$avail" "$ver" "$(describe "$k")"
+        else
+            local state=$inst
+            [[ $inst == yes ]] && state=installed || state=-
+            [[ $k == "$run" ]] && state=running
+            [[ $avail == no ]] && state=unavailable
+            printf '%-18s %-12s %-22s %s%s\n' "$k" "$state" "${ver:--}" "$(describe "$k")" "$([[ $k == "$def" ]] && echo '  (default)')"
+        fi
+    done
+}
+
+cmd_install() {
+    local fallback=0 want k
+    [[ ${1:-} == --fallback ]] && { fallback=1; shift; }
+    want=${1:?usage: kabalos-kernel install <kernel>}
+    k_need_root
+    local try=("$want"); (( fallback )) && try+=(linux-zen linux)
+    for k in "${try[@]}"; do
+        if pacman -Si "$k" "$k-headers" >/dev/null 2>&1; then
+            [[ $k != "$want" ]] && k_warn "$want is not available right now, installing $k instead"
+            k_step "Installing $k"
+            pacman -S --needed --noconfirm "$k" "$k-headers" || k_die "could not install $k"
+            k_info "installed $k; it shows up in the boot menu"
+            return 0
+        fi
+    done
+    k_die "$want can't be downloaded right now (is its repository enabled and are you online?)"
+}
+
+cmd_remove() {
+    local k=${1:?usage: kabalos-kernel remove <kernel>} n=0 x
+    k_need_root
+    k_installed "$k" || k_die "$k is not installed"
+    [[ $k == "$(running)" ]] && k_die "$k is running right now: start another kernel first, then remove it"
+    for x in "${KERNELS[@]}"; do k_installed "$x" && n=$((n + 1)); done
+    (( n > 1 )) || k_die "$k is your only kernel"
+    k_step "Removing $k"
+    local pk=("$k"); k_installed "$k-headers" && pk+=("$k-headers")
+    pacman -Rns --noconfirm "${pk[@]}" || k_die "could not remove $k"
+    [[ $(cat /etc/kabalos/default-kernel 2>/dev/null) == "$k" ]] && rm -f /etc/kabalos/default-kernel
+    kabalos-bootloader refresh >/dev/null 2>&1 || true
+    k_info "removed"
+}
+
+cmd_default() {
+    local k=${1:?usage: kabalos-kernel default <kernel>}
+    k_need_root
+    k_installed "$k" || k_die "$k is not installed"
+    kabalos-bootloader default "$k"
+}
+
+case ${1:-} in
+    list) shift; cmd_list "$@" ;;
+    install) shift; cmd_install "$@" ;;
+    remove) shift; cmd_remove "$@" ;;
+    default) shift; cmd_default "$@" ;;
+    *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

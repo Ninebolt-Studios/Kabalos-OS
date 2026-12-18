@@ -91,7 +91,9 @@ cp -r "$HERE/iso/airootfs/." "$P/airootfs/"
 cp "$HERE/iso/packages.x86_64" "$P/packages.x86_64"
 # the live system gets the same tuning as installed systems
 ( cd "$HERE/iso/airootfs/usr/share/kabalos/target" && \
-  find . -type f ! -path './etc/pacman.d/*' ! -name 'kabalos-update*' ! -name 'kabalos-anticheat*' -exec cp -a --parents {} "$P/airootfs/" \; )
+  find . -type f ! -path './etc/pacman.d/*' ! -name 'kabalos-update*' ! -name 'kabalos-anticheat*' \
+       ! -name 'kabalos-firstlogin*' ! -name 'kabalos-undo*' ! -name 'kabalos-power.service' ! -name 'kabalos-hub.desktop' \
+       -exec cp -a --parents {} "$P/airootfs/" \; )
 
 # branding images
 B=$P/airootfs/etc/calamares/branding/kabalos
@@ -131,6 +133,27 @@ done
 # fastfetch logo (made by branding/make-fastfetch-logo.py)
 install -Dm644 "$HERE/branding/fastfetch-logo.txt" "$P/airootfs/usr/share/kabalos/target/usr/share/kabalos/fastfetch/logo.txt"
 install -Dm644 "$HERE/branding/fastfetch-logo.txt" "$P/airootfs/usr/share/kabalos/fastfetch/logo.txt"
+
+# Kabalos artwork: wallpapers, boot menu and boot splash (branding/make-artwork.py)
+pacman -S --needed --noconfirm python python-pillow >/dev/null
+ART=$WORK/artwork
+python3 "$HERE/branding/make-artwork.py" "$ART"
+T2=$P/airootfs/usr/share/kabalos/target
+for R in "$P/airootfs" "$T2"; do
+    install -d "$R/usr/share/wallpapers" "$R/usr/share/backgrounds/kabalos"
+    cp -r "$ART/wallpapers/." "$R/usr/share/wallpapers/"
+    cp "$ART"/backgrounds/*.png "$R/usr/share/backgrounds/kabalos/"
+    for k in dark light; do
+        install -d "$R/usr/share/plasma/look-and-feel/org.kabalos.$k/contents/previews"
+        cp "$ART"/lookandfeel/$k/* "$R/usr/share/plasma/look-and-feel/org.kabalos.$k/contents/previews/"
+    done
+done
+install -d "$T2/usr/share/kabalos/boot/refind" "$T2/usr/share/kabalos/plymouth"
+cp "$ART/boot/background.png" "$T2/usr/share/kabalos/boot/"
+cp "$ART"/boot/refind/*.png "$T2/usr/share/kabalos/boot/refind/"
+cp "$ART/plymouth/watermark.png" "$T2/usr/share/kabalos/plymouth/"
+# the app list of the installer's Apps page, for Kabalos Hub
+install -Dm644 "$HERE/iso/airootfs/etc/calamares/modules/netinstall.conf" "$T2/usr/share/kabalos/apps.yaml"
 
 # enabled services in the live system
 W=$P/airootfs/etc/systemd/system

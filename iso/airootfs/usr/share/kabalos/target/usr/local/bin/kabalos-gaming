@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# kabalos-gaming: set up a PC for games in one go.
+#
+#   kabalos-gaming setup         Steam, Proton-GE, Heroic (Epic, GOG), Lutris, MangoHud,
+#                                GameMode and Gamescope, with 32-bit graphics drivers
+#   kabalos-gaming controllers   Xbox (also wireless and the USB dongle), PlayStation and
+#                                Switch controllers
+#   kabalos-gaming status        what is installed
+#
+# Run with sudo. Apps that are not in the repositories come from the AUR or Flathub.
+set -uo pipefail
+. /usr/local/lib/kabalos/common.sh
+
+# pacman name | AUR name | Flatpak id | what it is
+APPS=(
+    "steam|steam||Steam (with Proton for Windows games)"
+    "proton-cachyos|proton-ge-custom-bin||Proton-GE / Proton-CachyOS: better Proton for many games"
+    "heroic-games-launcher|heroic-games-launcher-bin|com.heroicgameslauncher.hgl|Heroic: Epic Games (Fortnite), GOG, Amazon"
+    "lutris|lutris|net.lutris.Lutris|Lutris: games from every store"
+    "gamemode|gamemode||GameMode"
+    "lib32-gamemode|lib32-gamemode||GameMode for 32-bit games"
+    "mangohud|mangohud||MangoHud: FPS and temperature overlay"
+    "lib32-mangohud|lib32-mangohud||MangoHud for 32-bit games"
+    "gamescope|gamescope||Gamescope: the Steam Deck compositor"
+    "vulkan-tools|vulkan-tools||Vulkan tools (vkcube, vulkaninfo)"
+)
+PADS=(
+    "game-devices-udev|game-devices-udev||Rules so controllers work without root"
+    "xpadneo-dkms|xpadneo-dkms||Xbox wireless controllers over Bluetooth"
+    "xone-dkms|xone-dkms||Xbox USB wireless dongle and wired controllers"
+    "xone-dongle-firmware|xone-dongle-firmware||Firmware for the Xbox dongle"
+)
+
+field() { cut -d'|' -f"$2" <<<"$1"; }
+is_in() { local p; p=$(field "$1" 1); k_installed "$p" || k_installed "$(field "$1" 2)"; }
+
+cmd_status() {
+    local a
+    for a in "${APPS[@]}" "${PADS[@]}"; do
+        printf '%s\t%s\n' "$(is_in "$a" && echo yes || echo no)" "$(field "$a" 4)"
+    done
+}
+
+cmd_setup() {
+    k_need_root
+    grep -q '^\[multilib\]' /etc/pacman.conf || k_die "the multilib repository (32-bit games) is off in /etc/pacman.conf"
+    k_step "Graphics drivers with 32-bit libraries"
+    kabalos-drivers auto >/dev/null 2>&1 && k_info "ready" || k_warn "check the drivers with: kabalos-drivers status"
+    local a failed=()
+    for a in "${APPS[@]}"; do
+        k_step "$(field "$a" 4)"
+        k_install_any "$(field "$a" 1)" "$(field "$a" 2)" "$(field "$a" 3)" || failed+=("$(field "$a" 1)")
+    done
+    local u; u=$(k_user)
+    if [[ $u != root ]] && getent group gamemode >/dev/null; then
+        usermod -aG gamemode "$u" && k_info "added $u to the gamemode group"
+    fi
+    k_step "Done"
+    k_info "In Steam: Settings → Compatibility → turn on Steam Play for all titles."
+    k_info "Faster games: set a game's launch options to  gamemoderun %command%"
+    k_info "FPS overlay: add  mangohud  in front, like  mangohud gamemoderun %command%"
+    k_info "Fortnite needs the anti-cheat kernel: run  kabalos-anticheat setup"
+    (( ${#failed[@]} )) && k_warn "not installed: ${failed[*]}"
+    true
+}
+
+cmd_controllers() {
+    k_need_root
+    k_step "Headers for DKMS drivers"
+    # shellcheck disable=SC2046
+    pacman -S --needed --noconfirm $(k_kernel_headers) dkms bluez bluez-utils >/dev/null || true
+    local a failed=()
+    for a in "${PADS[@]}"; do
+        k_step "$(field "$a" 4)"
+        k_install_any "$(field "$a" 1)" "$(field "$a" 2)" || failed+=("$(field "$a" 1)")
+    done
+    systemctl enable --now bluetooth.service 2>/dev/null && k_info "Bluetooth is on"
+    k_step "Done"
+    k_info "PlayStation 4/5 and Switch Pro controllers work with the built-in kernel drivers."
+    k_info "Pair Bluetooth controllers in the system settings; restart once for the Xbox drivers."
+    (( ${#failed[@]} )) && k_warn "not installed: ${failed[*]}"
+    true
+}
+
+case ${1:-} in
+    setup) cmd_setup ;;
+    controllers) cmd_controllers ;;
+    status) cmd_status ;;
+    *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

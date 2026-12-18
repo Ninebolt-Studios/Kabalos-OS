@@ -1,0 +1,16 @@
+[Unit]
+Description=Kabalos OS: undo the last update
+DefaultDependencies=no
+Requires=local-fs.target
+After=local-fs.target plymouth-start.service
+ConditionKernelCommandLine=kabalos.undo
+# reboot either way: into the restored system, or the current one if undo failed
+SuccessAction=reboot
+FailureAction=reboot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kabalos-snapshot boot-restore
+StandardOutput=journal+console
+StandardError=journal+console
+TimeoutStartSec=15min

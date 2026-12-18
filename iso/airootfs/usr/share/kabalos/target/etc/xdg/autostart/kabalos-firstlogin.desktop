@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Kabalos OS first start
+Comment=Puts on the Kabalos look and opens Kabalos Hub once
+Exec=/usr/local/bin/kabalos-firstlogin
+Icon=kabalos
+NoDisplay=true
+X-KDE-autostart-phase=2
+X-GNOME-Autostart-Delay=3

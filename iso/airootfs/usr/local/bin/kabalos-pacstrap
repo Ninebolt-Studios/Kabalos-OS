@@ -35,6 +35,7 @@ base=(
     networkmanager sudo nano vim git man-db man-pages bash-completion pciutils usbutils
     efibootmgr reflector zram-generator power-profiles-daemon pacman-contrib
     libnotify bluez bluez-utils fastfetch htop wget curl rsync openssh smartmontools xdg-utils
+    plymouth python-pyqt6 qt6-svg polkit
 )
 [[ $level != arch ]] && base+=(cachyos-keyring)
 
@@ -46,7 +47,7 @@ install -Dm644 "$conf" "$ROOT/etc/pacman.conf"
 install -Dm644 /etc/pacman.d/mirrorlist "$ROOT/etc/pacman.d/mirrorlist"
 echo "$level" > /tmp/kabalos-level
 cp -a /usr/share/kabalos/target/. "$ROOT/"
-chmod 755 "$ROOT"/usr/local/bin/kabalos-*
+chmod 755 "$ROOT"/usr/local/bin/kabalos* "$ROOT"/usr/local/lib/kabalos/hub-root
 mkdir -p "$ROOT/etc/kabalos"
 
 arch-chroot "$ROOT" pacman-key --init

@@ -37,6 +37,9 @@ Presentation {
     Card { heading: "Our own kernel"; body: "linux-kabalos runs the BORE scheduler at 1000 Hz with full preemption, so your desktop and games stay responsive even under heavy load." }
     Card { heading: "Powered by CachyOS"; body: "Optimized packages and kernels by the CachyOS project. We offer a kernel from them, but we also have our own." }
     Card { heading: "Your DNS, your choice"; body: "Lookups go through the DNS you picked (Cloudflare, Google, Quad9, AdGuard or Mullvad), encrypted when your network allows it. Switch any time with: sudo kabalos-dns set <name>" }
+    Card { heading: "Meet Kabalos Hub"; body: "After the first start, Kabalos Hub opens: updates, apps, gaming, drivers, kernels, Secure Boot and your desktop's look, all in one place." }
+    Card { heading: "Every update can be undone"; body: "Before each update, Kabalos OS saves a snapshot of the system. If something breaks, click Undo in Kabalos Hub, or pick Undo last update in the boot menu." }
+    Card { heading: "Game mode and Lite mode"; body: "Game mode gives games full speed while they run. Lite mode frees memory on smaller PCs. On laptops, the battery saver kicks in when you unplug." }
     Card { heading: "Drivers handled"; body: "NVIDIA, AMD and Intel graphics drivers are picked and installed automatically, including 32-bit libraries for Steam." }
     Card { heading: "Tuned out of the box"; body: "zram compressed swap, the right I/O scheduler per drive, BBR networking, ananicy-cpp process priorities and btrfs with zstd compression." }
     Card { heading: "Ready for anti-cheat games"; body: "Turned on anti-cheat? After the first start, open Set up anti-cheat to get Fortnite and other Easy Anti-Cheat games working." }

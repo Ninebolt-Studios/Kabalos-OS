@@ -8,34 +8,9 @@ has() { pacman -Q "$1" &>/dev/null; }
 try_install() { pacman -S --needed --noconfirm "$@" || log "warning: could not install: $*"; }
 
 # ---------------- GPU drivers ----------------
-gpus=$(lspci -nn | grep -Ei 'vga|3d controller|display controller' || true)
-log "graphics: ${gpus:-none found}"
+# (kabalos-drivers also runs mkinitcpio when it changes the boot image)
+/usr/local/bin/kabalos-drivers auto || log "warning: graphics drivers need a look: kabalos-drivers status"
 rebuild_initramfs=0
-
-if grep -qi '\[10de:' <<<"$gpus"; then
-    # NVIDIA device IDs from 0x1e00 up are Turing (GTX 16 / RTX 20) or newer,
-    # which the open kernel modules support.
-    ids=$(grep -oiE '\[10de:[0-9a-f]{4}\]' <<<"$gpus" | cut -c7-10)
-    newest=$(for i in $ids; do printf '%d\n' "0x$i"; done | sort -n | tail -n1)
-    if (( newest >= 0x1e00 )); then
-        headers=()
-        for k in /usr/lib/modules/*/pkgbase; do headers+=("$(cat "$k")-headers"); done
-        try_install "${headers[@]}" nvidia-open-dkms nvidia-utils lib32-nvidia-utils nvidia-settings libva-nvidia-driver
-        # keep nouveau out of the early boot image
-        sed -i -E 's/^(HOOKS=.*) kms /\1 /' /etc/mkinitcpio.conf
-        systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service 2>/dev/null || true
-        rebuild_initramfs=1
-    else
-        log "older NVIDIA card: using the open-source nouveau driver"
-        try_install mesa lib32-mesa vulkan-nouveau
-    fi
-fi
-if grep -qiE '\[(1002|1022):' <<<"$gpus"; then
-    try_install mesa lib32-mesa vulkan-radeon lib32-vulkan-radeon
-fi
-if grep -qi '\[8086:' <<<"$gpus"; then
-    try_install mesa lib32-mesa vulkan-intel lib32-vulkan-intel intel-media-driver
-fi
 
 # ---------------- virtual machines ----------------
 case $(systemd-detect-virt 2>/dev/null || true) in
@@ -56,6 +31,7 @@ has bluez && enable bluetooth.service
 has power-profiles-daemon && enable power-profiles-daemon.service
 has cups && enable cups.socket
 has pacman-contrib && enable paccache.timer
+enable kabalos-power.service    # battery saver (does nothing without a battery)
 
 # display manager: whichever the chosen desktop brought along
 for dm in gdm cosmic-greeter sddm lightdm ly; do
@@ -71,6 +47,39 @@ if has lightdm; then
 fi
 
 # ---------------- branding ----------------
+# boot splash: the Kabalos logo with the spinner
+if has plymouth && [[ -d /usr/share/plymouth/themes/spinner ]]; then
+    t=/usr/share/plymouth/themes/kabalos
+    mkdir -p "$t"
+    cp -a /usr/share/plymouth/themes/spinner/*.png "$t/"
+    install -m644 /usr/share/kabalos/plymouth/watermark.png "$t/watermark.png"
+    sed -e 's|^Name=.*|Name=Kabalos OS|; /^Name\[/d; s|^Description=.*|Description=Kabalos OS boot splash|' \
+        -e 's|^ImageDir=.*|ImageDir=/usr/share/plymouth/themes/kabalos|' \
+        -e 's|^WatermarkVerticalAlignment=.*|WatermarkVerticalAlignment=.42|' \
+        -e 's|^VerticalAlignment=.*|VerticalAlignment=.72|' \
+        -e 's|^BackgroundStartColor=.*|BackgroundStartColor=0x081014|; s|^BackgroundEndColor=.*|BackgroundEndColor=0x081014|' \
+        /usr/share/plymouth/themes/spinner/spinner.plymouth > "$t/kabalos.plymouth"
+    plymouth-set-default-theme kabalos
+    if ! grep -Eq '^HOOKS=.*\bplymouth\b' /etc/mkinitcpio.conf; then
+        if grep -Eq '^HOOKS=.*\bsystemd\b' /etc/mkinitcpio.conf; then
+            sed -i -E 's/^(HOOKS=.*\bsystemd\b)/\1 plymouth/' /etc/mkinitcpio.conf
+        else
+            sed -i -E 's/^(HOOKS=.*\budev\b)/\1 plymouth/' /etc/mkinitcpio.conf
+        fi
+        rebuild_initramfs=1
+    fi
+fi
+# login screen with the Kabalos wallpaper
+if [[ -d /usr/share/sddm/themes/breeze ]]; then
+    mkdir -p /etc/sddm.conf.d
+    printf '[Theme]\nCurrent=breeze\n' > /etc/sddm.conf.d/10-kabalos-theme.conf
+    printf '[General]\nbackground=/usr/share/wallpapers/KabalosDark/contents/images/3840x2160.png\ntype=image\n' \
+        > /usr/share/sddm/themes/breeze/theme.conf.user
+fi
+command -v glib-compile-schemas >/dev/null && glib-compile-schemas /usr/share/glib-2.0/schemas 2>/dev/null
+# from now on every update is snapshotted first; the first snapshot is the fresh system
+mkdir -p /etc/kabalos && touch /etc/kabalos/installed
+/usr/local/bin/kabalos-snapshot create --auto "Fresh install" >/dev/null 2>&1 || true
 install -m644 /etc/kabalos/os-release /etc/os-release
 # fastfetch with the Kabalos logo when a terminal opens (bash)
 grep -q '/etc/kabalos/bashrc' /etc/bash.bashrc 2>/dev/null \

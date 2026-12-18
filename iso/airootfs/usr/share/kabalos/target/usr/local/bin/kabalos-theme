@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# kabalos-theme: Kabalos dark and light looks.
+#
+#   kabalos-theme dark      Kabalos Dark
+#   kabalos-theme light     Kabalos Light
+#   kabalos-theme auto      light from 7:00 to 19:00, dark the rest of the day
+#   kabalos-theme status    which one you use
+#   kabalos-theme apply     apply your choice now (run at login and by a timer)
+#
+# Works on KDE Plasma (colors, wallpaper, Konsole) and GNOME-style desktops (dark
+# style and wallpaper). Run it as your normal user.
+set -uo pipefail
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/kabalos/theme
+WP=/usr/share/wallpapers
+have() { command -v "$1" &>/dev/null; }
+
+choice() { cat "$CONF" 2>/dev/null || echo dark; }
+effective() {
+    local c; c=$(choice)
+    if [[ $c == auto ]]; then
+        local h; h=$((10#$(date +%H)))
+        if (( h >= 7 && h < 19 )); then c=light; else c=dark; fi
+    fi
+    echo "$c"
+}
+wallpaper() {   # dark|light → best image file
+    local dir=$WP/Kabalos${1^}/contents/images f
+    for f in "$dir"/3840x2160.png "$dir"/*.png "$dir"/*.jpg; do [[ -f $f ]] && { echo "$f"; return; }; done
+}
+
+apply() {
+    local t; t=$(effective)
+    local scheme="Kabalos${t^}" img; img=$(wallpaper "$t")
+    # KDE Plasma
+    if have plasma-apply-colorscheme && [[ ${XDG_CURRENT_DESKTOP:-} == *KDE* || -z ${XDG_CURRENT_DESKTOP:-} ]]; then
+        plasma-apply-colorscheme "$scheme" >/dev/null 2>&1
+        if [[ $t == dark ]]; then plasma-apply-desktoptheme breeze-dark >/dev/null 2>&1
+        else plasma-apply-desktoptheme breeze-light >/dev/null 2>&1; fi
+        [[ -n $img ]] && plasma-apply-wallpaperimage "$img" >/dev/null 2>&1
+        if have kwriteconfig6; then
+            kwriteconfig6 --file konsolerc --group "Desktop Entry" --key DefaultProfile "Kabalos ${t^}.profile"
+            kwriteconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage "org.kabalos.${t}"
+        fi
+    fi
+    # GTK / GNOME-style desktops
+    if have gsettings; then
+        if [[ $t == dark ]]; then gsettings set org.gnome.desktop.interface color-scheme prefer-dark 2>/dev/null
+        else gsettings set org.gnome.desktop.interface color-scheme default 2>/dev/null; fi
+        if [[ -n $img ]]; then
+            gsettings set org.gnome.desktop.background picture-uri "file://$img" 2>/dev/null
+            gsettings set org.gnome.desktop.background picture-uri-dark "file://$img" 2>/dev/null
+        fi
+    fi
+    echo "Kabalos ${t^}$([[ $(choice) == auto ]] && echo ' (automatic)')"
+}
+
+case ${1:-} in
+    dark|light|auto)
+        mkdir -p "$(dirname "$CONF")"; echo "$1" > "$CONF"
+        if [[ $1 == auto ]]; then systemctl --user enable --now kabalos-theme.timer 2>/dev/null
+        else systemctl --user disable --now kabalos-theme.timer 2>/dev/null; fi
+        apply ;;
+    apply) apply ;;
+    status) echo "theme=$(choice)"; echo "now=$(effective)" ;;
+    *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

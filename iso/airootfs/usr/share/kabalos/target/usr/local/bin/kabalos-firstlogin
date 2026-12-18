@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Runs once at your first login on Kabalos OS: puts on the Kabalos look and opens
+# Kabalos Hub. Delete ~/.config/kabalos/first-login-done to run it again.
+STATE=${XDG_CONFIG_HOME:-$HOME/.config}/kabalos
+[[ -f $STATE/first-login-done ]] && exit 0
+mkdir -p "$STATE"
+# Plasma: wait for the desktop shell so the wallpaper can be set
+if [[ ${XDG_CURRENT_DESKTOP:-} == *KDE* ]]; then
+    for _ in $(seq 40); do
+        { qdbus6 org.kde.plasmashell /PlasmaShell >/dev/null 2>&1 || qdbus org.kde.plasmashell /PlasmaShell >/dev/null 2>&1; } && break
+        sleep 1
+    done
+    sleep 2
+fi
+kabalos-theme apply >/dev/null 2>&1
+touch "$STATE/first-login-done"
+command -v kabalos-hub >/dev/null && exec kabalos-hub --welcome

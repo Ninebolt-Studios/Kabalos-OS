@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# kabalos-doctor: find and fix common problems.
+#
+#   kabalos-doctor                 check everything
+#   sudo kabalos-doctor --fix      check, then fix what can be fixed
+#   sudo kabalos-doctor --fix <id> fix one problem (ids are shown in the check)
+#   kabalos-doctor --plain         machine-readable (used by Kabalos Hub)
+set -uo pipefail
+. /usr/local/lib/kabalos/common.sh
+
+plain=0 fix=0 only=""
+while (( $# )); do
+    case $1 in
+        --plain) plain=1 ;;
+        --fix) fix=1; [[ ${2:-} && ${2:0:1} != - ]] && { only=$2; shift; } ;;
+        -h|--help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    esac
+    shift
+done
+(( fix )) && k_need_root
+
+RESULTS=()   # id|status|title|detail|fixable
+add() { RESULTS+=("$1|$2|$3|$4|$5"); }
+
+days_old() { echo $(( ( $(date +%s) - $(stat -c %Y "$1" 2>/dev/null || date +%s) ) / 86400 )); }
+pct_free() { df --output=pcent "$1" 2>/dev/null | tail -n1 | tr -dc 0-9 | awk '{print 100-$1}'; }
+free_mb() { df -BM --output=avail "$1" 2>/dev/null | tail -n1 | tr -dc 0-9; }
+
+check_all() {
+    # internet
+    if curl -fsI -m 6 https://archlinux.org >/dev/null 2>&1; then add net ok "Internet" "connected" 0
+    else add net fail "Internet" "no connection: updates and installs won't work" 0; fi
+
+    # stale pacman lock
+    if [[ -e /var/lib/pacman/db.lck ]] && ! pgrep -x pacman >/dev/null && ! pgrep -x paru >/dev/null; then
+        add lock fail "Package manager lock" "a crashed update left /var/lib/pacman/db.lck behind" 1
+    else add lock ok "Package manager lock" "free" 0; fi
+
+    # keyring
+    if [[ ! -s /etc/pacman.d/gnupg/pubring.gpg && ! -d /etc/pacman.d/gnupg/public-keys.d ]]; then
+        add keyring fail "Signing keys" "the pacman keyring is missing" 1
+    else
+        local d; d=$(date -d "$(pacman -Qi archlinux-keyring 2>/dev/null | sed -n 's/^Install Date *: //p')" +%s 2>/dev/null || date +%s)
+        if (( ( $(date +%s) - d ) / 86400 > 90 )); then add keyring warn "Signing keys" "older than 3 months, new packages may fail to verify" 1
+        else add keyring ok "Signing keys" "up to date" 0; fi
+    fi
+
+    # mirrors
+    local mo; mo=$(days_old /etc/pacman.d/mirrorlist)
+    if (( mo > 30 )); then add mirrors warn "Download mirrors" "mirror list is $mo days old" 1
+    else add mirrors ok "Download mirrors" "ranked $mo days ago" 0; fi
+
+    # disk space
+    local pf mf; pf=$(pct_free /); mf=$(free_mb /)
+    if (( mf < 3000 || pf < 5 )); then add disk fail "Disk space" "only ${mf} MB free on /" 1
+    elif (( mf < 10000 || pf < 10 )); then add disk warn "Disk space" "${mf} MB free on /" 1
+    else add disk ok "Disk space" "$(( mf / 1024 )) GB free" 0; fi
+
+    # EFI partition space
+    if mountpoint -q /boot && [[ $(findmnt -no FSTYPE /boot) == vfat ]]; then
+        local bf; bf=$(free_mb /boot)
+        if (( bf < 60 )); then add esp warn "Boot partition" "only ${bf} MB free: kernel updates may fail" 1
+        else add esp ok "Boot partition" "${bf} MB free" 0; fi
+    fi
+
+    # needs restart
+    if [[ ! -d /usr/lib/modules/$(uname -r) ]]; then add restart warn "Restart" "the kernel was updated: restart to finish" 0
+    else add restart ok "Restart" "not needed" 0; fi
+
+    # failed services
+    local failed; failed=$(systemctl --failed --plain --no-legend 2>/dev/null | awk '{print $1}' | tr '\n' ' ')
+    if [[ -n ${failed// } ]]; then add services warn "Services" "failed: $failed" 1
+    else add services ok "Services" "all running" 0; fi
+
+    # graphics driver
+    local g nodrv=""
+    while read -r g; do
+        [[ -z $g ]] && continue
+        grep -q 'Kernel driver in use' <<<"$(lspci -k -s "${g%% *}" 2>/dev/null)" || nodrv+="${g#*: } "
+    done < <(lspci 2>/dev/null | grep -Ei 'vga|3d controller|display controller')
+    if [[ -n $nodrv ]]; then add gpu fail "Graphics driver" "no driver loaded for: $nodrv" 1
+    else add gpu ok "Graphics driver" "loaded" 0; fi
+
+    # zram
+    if grep -q zram <<<"$(swapon --noheadings --show=NAME 2>/dev/null)"; then add zram ok "Compressed RAM (zram)" "on" 0
+    else add zram warn "Compressed RAM (zram)" "off: low-RAM PCs slow down more" 1; fi
+
+    # clock
+    if [[ $(timedatectl show -p NTPSynchronized --value 2>/dev/null) == yes ]]; then add time ok "Clock" "synchronized" 0
+    else add time warn "Clock" "not synchronized: downloads can fail with a wrong clock" 1; fi
+
+    # Secure Boot signatures
+    if [[ $(od -An -t u1 -j 4 -N 1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null | tr -d ' ') == 1 ]] && k_have sbctl && (( EUID == 0 )); then
+        local un; un=$(kabalos-secureboot status --plain 2>/dev/null | sed -n 's/^unsigned=//p')
+        if [[ $un =~ ^[0-9]+$ ]] && (( un > 0 )); then add secureboot fail "Secure Boot" "$un boot file(s) not signed: the PC may not start" 1
+        else add secureboot ok "Secure Boot" "on, everything signed" 0; fi
+    fi
+
+    # config files to merge
+    local pn; pn=$(find /etc -name '*.pacnew' 2>/dev/null | wc -l)
+    if (( pn > 0 )); then add pacnew warn "New config files" "$pn .pacnew file(s): merge them with sudo pacdiff" 0
+    else add pacnew ok "New config files" "none" 0; fi
+
+    # orphans
+    local orph; orph=$(pacman -Qdtq 2>/dev/null | wc -l)
+    if (( orph > 0 )); then add orphans warn "Unused packages" "$orph package(s) nothing needs anymore" 1
+    else add orphans ok "Unused packages" "none" 0; fi
+
+    # undo
+    if [[ $(findmnt -no FSTYPE /) == btrfs ]]; then
+        if [[ -s /var/lib/kabalos/snapshots.list ]]; then add undo ok "Undo updates" "$(wc -l < /var/lib/kabalos/snapshots.list) snapshot(s) saved" 0
+        else add undo warn "Undo updates" "no snapshot yet: one is made before the next update" 1; fi
+    fi
+}
+
+do_fix() {   # <id>
+    case $1 in
+        lock) rm -f /var/lib/pacman/db.lck ;;
+        keyring) pacman-key --init; pacman-key --populate; local kr=(archlinux-keyring); k_installed cachyos-keyring && kr+=(cachyos-keyring); pacman -Sy --needed --noconfirm "${kr[@]}" ;;
+        mirrors) reflector --protocol https --latest 25 --sort rate --fastest 10 --connection-timeout 3 --download-timeout 5 --save /etc/pacman.d/mirrorlist ;;
+        disk) k_have paccache && paccache -rk1 -q; paccache -ruk0 -q 2>/dev/null; journalctl --vacuum-size=100M -q ;;
+        esp)
+            rm -f /boot/initramfs-*-fallback.img
+            sed -i -E "s/^PRESETS=.*/PRESETS=('default')/" /etc/mkinitcpio.d/*.preset 2>/dev/null
+            kabalos-bootloader refresh ;;
+        services) systemctl reset-failed ;;
+        gpu) kabalos-drivers auto ;;
+        zram) systemctl daemon-reload; systemctl restart systemd-zram-setup@zram0.service ;;
+        time) systemctl enable --now systemd-timesyncd.service; timedatectl set-ntp true ;;
+        secureboot) kabalos-secureboot sign ;;
+        orphans) # shellcheck disable=SC2046
+            pacman -Rns --noconfirm $(pacman -Qdtq) ;;
+        undo) kabalos-snapshot create "Made by kabalos-doctor" ;;
+        *) return 1 ;;
+    esac
+}
+
+check_all
+
+if (( plain )); then printf '%s\n' "${RESULTS[@]}"; exit 0; fi
+
+fixable=()
+for r in "${RESULTS[@]}"; do
+    IFS='|' read -r id st title detail fx <<<"$r"
+    case $st in
+        ok)   printf ' %s✓%s %-24s %s%s%s\n' "$K_G" "$K_N" "$title" "$K_D" "$detail" "$K_N" ;;
+        warn) printf ' %s!%s %-24s %s %s[%s]%s\n' "$K_Y" "$K_N" "$title" "$detail" "$K_D" "$id" "$K_N" ;;
+        fail) printf ' %s✗%s %-24s %s %s[%s]%s\n' "$K_R" "$K_N" "$title" "$detail" "$K_D" "$id" "$K_N" ;;
+    esac
+    [[ $st != ok && $fx == 1 ]] && fixable+=("$id")
+done
+
+if (( fix )); then
+    for id in "${fixable[@]}"; do
+        [[ -n $only && $id != "$only" ]] && continue
+        k_step "Fixing: $id"
+        do_fix "$id" && k_info "fixed" || k_warn "could not fix $id"
+    done
+    [[ -n $only && " ${fixable[*]} " != *" $only "* ]] && { do_fix "$only" || true; }
+elif (( ${#fixable[@]} )); then
+    echo
+    echo "Fix these with: sudo kabalos-doctor --fix   (or one: sudo kabalos-doctor --fix ${fixable[0]})"
+fi
+true

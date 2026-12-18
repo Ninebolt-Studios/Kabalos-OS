@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Authors": [ { "Name": "Kabalos OS" } ],
+        "Category": "",
+        "Description": "Kabalos Dark: Breeze with the Kabalos colors, wallpaper and icons",
+        "Id": "org.kabalos.dark",
+        "License": "GPL-2.0-or-later",
+        "Name": "Kabalos Dark",
+        "Version": "1.0",
+        "Website": "https://kabalos-os.washandrenewlaundry.workers.dev"
+    },
+    "X-Plasma-APIVersion": "2"
+}

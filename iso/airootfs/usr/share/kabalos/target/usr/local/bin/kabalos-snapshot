@@ -1,0 +1,363 @@
+#!/usr/bin/env bash
+# kabalos-snapshot: undo updates with Btrfs snapshots.
+#
+#   kabalos-snapshot create [description]   take a snapshot of the system now
+#   kabalos-snapshot list [--plain]         show snapshots (--plain: tab-separated)
+#   kabalos-snapshot restore <id|last>      go back to a snapshot, then restart
+#   kabalos-snapshot delete <id>            remove a snapshot
+#   kabalos-snapshot status                 is undo available on this system?
+#
+# A snapshot is taken automatically before every update or removal with pacman
+# (and so with kabalos-update). Only the system is saved: your files in /home
+# are never touched. The kernels in /boot are saved with each snapshot, and the
+# newest snapshot also gets an "Undo last update" entry in the boot menu, so you
+# can go back even when the updated system no longer starts.
+#
+# Layout on the Btrfs top level (subvolid 5):
+#   @snapshots/<id>/snapshot   read-only copy of the system subvolume
+#   @snapshots/<id>/info       date, description, kind, kernel
+#   @snapshots/<id>/boot.list  checksums of the kernel files in /boot
+#   @snapshots/boot-store/     kernel files, stored once per checksum
+#   @old-<date>                the system that was replaced by the last restore
+set -uo pipefail
+
+TOP=/run/kabalos/btrfs-top
+UNDO=/boot/kabalos-undo
+KEEP_AUTO=${KABALOS_SNAPSHOT_KEEP:-5}
+DESC_FILE=/run/kabalos/snapshot-description
+INDEX=/var/lib/kabalos/snapshots.list   # readable without root (for Kabalos Hub)
+MIN_GAP=600   # one automatic snapshot per 10 minutes is enough for one update
+log()  { echo "[kabalos-snapshot] $*"; }
+die()  { echo "[kabalos-snapshot] error: $*" >&2; exit 1; }
+need_root() { (( EUID == 0 )) || die "run with sudo"; }
+
+root_dev()   { local s; s=$(findmnt -no SOURCE /); echo "${s%%[*}"; }
+root_fsroot(){ findmnt -no FSROOT /; }
+is_btrfs()   { [[ $(findmnt -no FSTYPE /) == btrfs ]]; }
+boot_separate() { mountpoint -q /boot && [[ $(findmnt -no FSTYPE /boot) != btrfs ]]; }
+
+# the subvolume the system normally runs from (from fstab, so it is right even
+# while booted into a snapshot)
+system_subvol() {
+    local sv
+    sv=$(awk '$2=="/" && $3=="btrfs" {print $4}' /etc/fstab | tr ',' '\n' | sed -n 's/^subvol=//p' | head -n1)
+    [[ -z $sv ]] && sv=$(root_fsroot)
+    sv=${sv#/}
+    echo "${sv:-@}"
+}
+
+mount_top() {
+    mkdir -p "$TOP"
+    mountpoint -q "$TOP" || mount -o subvolid=5 "$(root_dev)" "$TOP" || die "could not mount the Btrfs top level"
+    [[ -d $TOP/@snapshots ]] || btrfs -q subvolume create "$TOP/@snapshots" >/dev/null || die "could not create @snapshots"
+    mkdir -p "$TOP/@snapshots/boot-store"
+}
+cleanup() { mountpoint -q "$TOP" && umount "$TOP" 2>/dev/null; true; }
+
+lock() {
+    mkdir -p /run/kabalos
+    exec 9>/run/kabalos/snapshot.lock
+    flock -w 120 9 || die "another snapshot operation is running"
+}
+
+ids() {   # snapshot ids, oldest first
+    local d
+    for d in "$TOP"/@snapshots/*/; do
+        d=${d%/}; d=${d##*/}
+        [[ $d =~ ^[0-9]+$ && -d $TOP/@snapshots/$d/snapshot ]] && echo "$d"
+    done | sort -n
+}
+info_get() { sed -n "s/^$2=//p" "$TOP/@snapshots/$1/info" 2>/dev/null | head -n1; }
+
+default_kernel() {   # the kernel the undo boot entry uses
+    local k
+    k=$(cat /etc/kabalos/default-kernel 2>/dev/null)
+    [[ -n $k && -e /boot/vmlinuz-$k ]] && { echo "$k"; return; }
+    k=$(cat "/usr/lib/modules/$(uname -r)/pkgbase" 2>/dev/null)
+    [[ -n $k && -e /boot/vmlinuz-$k ]] && { echo "$k"; return; }
+    for k in linux-kabalos linux-cachyos linux-zen linux linux-lts; do
+        [[ -e /boot/vmlinuz-$k ]] && { echo "$k"; return; }
+    done
+    for k in /boot/vmlinuz-*; do
+        [[ -f $k && $k != *-eac && $k != *.png ]] && { echo "${k#/boot/vmlinuz-}"; return; }
+    done
+}
+
+boot_files() {   # kernel files in /boot worth saving (no fallback images)
+    local f
+    for f in /boot/vmlinuz-* /boot/initramfs-*.img /boot/*-ucode.img; do
+        [[ -f $f && $f != *-fallback.img && $f != *.png ]] && echo "${f#/boot/}"
+    done
+}
+
+save_boot_files() {   # <id>
+    local dir=$TOP/@snapshots/$1 f sum store=$TOP/@snapshots/boot-store
+    : > "$dir/boot.list"
+    boot_separate || return 0   # /boot is inside the snapshot already
+    while read -r f; do
+        sum=$(sha256sum "/boot/$f" | cut -d' ' -f1) || continue
+        if [[ ! -e $store/$sum ]]; then
+            cp "/boot/$f" "$store/$sum.tmp" && mv "$store/$sum.tmp" "$store/$sum" || { rm -f "$store/$sum.tmp"; continue; }
+        fi
+        printf '%s  %s\n' "$sum" "$f" >> "$dir/boot.list"
+    done < <(boot_files)
+}
+
+gc_store() {
+    local used f
+    used=$(cat "$TOP"/@snapshots/*/boot.list 2>/dev/null | awk '{print $1}' | sort -u)
+    for f in "$TOP"/@snapshots/boot-store/*; do
+        [[ -f $f ]] || continue
+        grep -qx "${f##*/}" <<<"$used" || rm -f "$f"
+    done
+}
+
+delete_snapshot() {   # <id>
+    local d=$TOP/@snapshots/$1
+    [[ -d $d/snapshot ]] && btrfs -q subvolume delete "$d/snapshot" >/dev/null
+    rm -rf "$d"
+}
+
+prune() {
+    local auto=() i old
+    for i in $(ids); do [[ $(info_get "$i" kind) == auto ]] && auto+=("$i"); done
+    while (( ${#auto[@]} > KEEP_AUTO )); do
+        delete_snapshot "${auto[0]}"; auto=("${auto[@]:1}")
+    done
+    # keep only the newest replaced system
+    old=$(ls -d "$TOP"/@old-* 2>/dev/null | sort | head -n -1)
+    for i in $old; do btrfs -q subvolume delete "$i" >/dev/null 2>&1 || true; done
+    gc_store
+}
+
+# Put the newest snapshot's kernel on the EFI partition for the boot entry
+update_undo_entry() {   # the boot entry always undoes the newest automatic (before-update) snapshot
+    local last="" k sum f need avail have i
+    for i in $(ids); do [[ $(info_get "$i" kind) == auto ]] && last=$i; done
+    if [[ -z $last ]]; then rm -rf "$UNDO"; refresh_boot; return; fi
+    k=$(info_get "$last" kernel)
+    mkdir -p "$UNDO"
+    if boot_separate; then
+        [[ -n $k ]] || { rm -rf "$UNDO"; refresh_boot; return; }
+        sum=$(awk -v f="vmlinuz-$k" '$2==f {print $1}' "$TOP/@snapshots/$last/boot.list")
+        f=$(awk -v f="initramfs-$k.img" '$2==f {print $1}' "$TOP/@snapshots/$last/boot.list")
+        if [[ -z $sum || -z $f ]]; then rm -rf "$UNDO"; refresh_boot; return; fi
+        if [[ $(cat "$UNDO/vmlinuz.sum" 2>/dev/null) != "$sum" || $(cat "$UNDO/initramfs.sum" 2>/dev/null) != "$f" ]]; then
+            need=$(( $(stat -c %s "$TOP/@snapshots/boot-store/$sum") + $(stat -c %s "$TOP/@snapshots/boot-store/$f") ))
+            have=$(du -sb "$UNDO" 2>/dev/null | cut -f1)
+            avail=$(( $(df -B1 --output=avail /boot | tail -n1) + ${have:-0} ))
+            if (( avail < need + 16*1024*1024 )); then
+                log "not enough room on the EFI partition for the 'Undo last update' boot entry"
+                log "(you can still undo from the running system: kabalos-snapshot restore last)"
+                rm -rf "$UNDO"; refresh_boot; return
+            fi
+            rm -f "$UNDO"/vmlinuz "$UNDO"/initramfs.img
+            cp "$TOP/@snapshots/boot-store/$sum" "$UNDO/vmlinuz" && echo "$sum" > "$UNDO/vmlinuz.sum"
+            cp "$TOP/@snapshots/boot-store/$f" "$UNDO/initramfs.img" && echo "$f" > "$UNDO/initramfs.sum"
+        fi
+    else
+        rm -f "$UNDO"/vmlinuz "$UNDO"/initramfs.img "$UNDO"/*.sum
+    fi
+    {
+        echo "id=$last"
+        echo "date=$(info_get "$last" date)"
+        echo "kernel=$k"
+        echo "description=$(info_get "$last" description)"
+    } > "$UNDO/info"
+    sync -f /boot 2>/dev/null
+    refresh_boot
+}
+write_index() {   # [root]: list of snapshots for non-root readers
+    local r=${1:-} i
+    mkdir -p "$r/var/lib/kabalos"
+    for i in $(ids); do
+        printf '%s\t%s\t%s\t%s\t%s\n' "$i" "$(info_get "$i" date)" "$(info_get "$i" kind)" \
+            "$(info_get "$i" kernel)" "$(info_get "$i" description)"
+    done > "$r$INDEX.tmp" && mv "$r$INDEX.tmp" "$r$INDEX"
+}
+refresh_boot() { [[ -x /usr/local/bin/kabalos-bootloader ]] && /usr/local/bin/kabalos-bootloader refresh >/dev/null 2>&1; true; }
+
+in_snapshot() { [[ $(root_fsroot) == /@snapshots/* ]]; }
+
+# ------------------------------------------------------------------ commands
+cmd_create() {
+    local kind=manual desc="" quiet=0 id dir targets n
+    while (( $# )); do
+        case $1 in
+            --auto) kind=auto ;;
+            --pacman) kind=auto; quiet=1
+                # pacman passes the packages on stdin (NeedsTargets)
+                targets=$(xargs 2>/dev/null); n=$(wc -w <<<"$targets")
+                desc="Before changing $n package(s): $(cut -d' ' -f1-6 <<<"$targets")"
+                (( n > 6 )) && desc+="…" ;;
+            *) desc=$1 ;;
+        esac
+        shift
+    done
+    if [[ -s $DESC_FILE ]]; then desc=$(head -n1 "$DESC_FILE"); rm -f "$DESC_FILE"; fi
+    need_root
+    # the installer runs pacman too: snapshots start once the system is installed
+    if (( quiet )) && [[ ! -f /etc/kabalos/installed ]]; then exit 0; fi
+    if ! is_btrfs; then (( quiet )) && exit 0; die "undo needs a Btrfs system (the default when installing)"; fi
+    if in_snapshot; then (( quiet )) && exit 0; die "you are running from a snapshot"; fi
+    if (( $(df -B1M --output=avail / | tail -n1) < 1024 )); then
+        log "warning: less than 1 GB free, no snapshot taken"; exit 0
+    fi
+    lock; mount_top; trap cleanup EXIT
+    if (( quiet )); then   # one snapshot per update, even when pacman runs several times
+        local last e; last=$(ids | tail -n1)
+        e=$(info_get "${last:-0}" epoch); e=${e:-0}
+        if [[ -n $last && $(info_get "$last" kind) == auto ]] && (( $(date +%s) - e < MIN_GAP )); then
+            (( quiet )) || log "a snapshot was taken less than 10 minutes ago, keeping that one"
+            exit 0
+        fi
+    fi
+    id=$(( $(ids | tail -n1) + 1 ))
+    dir=$TOP/@snapshots/$id
+    mkdir -p "$dir"
+    if ! btrfs -q subvolume snapshot -r / "$dir/snapshot" >/dev/null; then
+        rm -rf "$dir"; die "could not create the snapshot"
+    fi
+    save_boot_files "$id"
+    {
+        echo "date=$(date '+%Y-%m-%d %H:%M')"
+        echo "epoch=$(date +%s)"
+        echo "kind=$kind"
+        echo "description=${desc:-Snapshot}"
+        echo "kernel=$(default_kernel)"
+        echo "subvol=$(system_subvol)"
+    } > "$dir/info"
+    prune
+    write_index
+    update_undo_entry
+    log "snapshot $id saved${desc:+: $desc}"
+}
+
+cmd_list() {
+    local plain=0 i
+    [[ ${1:-} == --plain ]] && plain=1
+    need_root
+    is_btrfs || die "undo needs a Btrfs system"
+    lock; mount_top; trap cleanup EXIT
+    if (( plain )); then
+        for i in $(ids); do
+            printf '%s\t%s\t%s\t%s\t%s\n' "$i" "$(info_get "$i" date)" "$(info_get "$i" kind)" \
+                "$(info_get "$i" kernel)" "$(info_get "$i" description)"
+        done
+        return
+    fi
+    printf '%-4s %-17s %-7s %s\n' ID DATE KIND DESCRIPTION
+    for i in $(ids); do
+        printf '%-4s %-17s %-7s %s\n' "$i" "$(info_get "$i" date)" "$(info_get "$i" kind)" "$(info_get "$i" description)"
+    done
+}
+
+restore_snapshot() {   # <id>: swap the system subvolume, put the old kernels back
+    local id=$1 sv dir stamp f sum name keep
+    dir=$TOP/@snapshots/$id
+    [[ -d $dir/snapshot ]] || die "no snapshot $id"
+    sv=$(info_get "$id" subvol); sv=${sv:-$(system_subvol)}
+    stamp=$(date +%Y%m%d-%H%M%S)
+    log "restoring snapshot $id ($(info_get "$id" date): $(info_get "$id" description))"
+    if [[ -e $TOP/$sv ]]; then
+        mv "$TOP/$sv" "$TOP/@old-$stamp" || die "could not move the current system aside"
+    fi
+    if ! btrfs -q subvolume snapshot "$dir/snapshot" "$TOP/$sv" >/dev/null; then
+        [[ -e $TOP/@old-$stamp ]] && mv "$TOP/@old-$stamp" "$TOP/$sv"
+        die "could not restore the snapshot; nothing was changed"
+    fi
+    # kernels: put back the saved ones, remove kernels installed after the snapshot
+    if boot_separate && [[ -s $dir/boot.list ]]; then
+        while read -r sum name; do
+            [[ -f $TOP/@snapshots/boot-store/$sum ]] || { log "warning: saved copy of $name is missing"; continue; }
+            cp "$TOP/@snapshots/boot-store/$sum" "/boot/$name.kabalos-tmp" && mv "/boot/$name.kabalos-tmp" "/boot/$name"
+        done < "$dir/boot.list"
+        keep=$(awk '{print $2}' "$dir/boot.list")
+        for f in $(boot_files) $(cd /boot && ls initramfs-*-fallback.img 2>/dev/null); do
+            case $f in vmlinuz-*|initramfs-*)
+                grep -qx "$f" <<<"$keep" && continue
+                # a fallback image belongs to its kernel
+                [[ $f == initramfs-*-fallback.img ]] && grep -qx "vmlinuz-$(sed -E 's/^initramfs-(.*)-fallback\.img$/\1/' <<<"$f")" <<<"$keep" && continue
+                rm -f "/boot/$f" ;;
+            esac
+        done
+    fi
+    # this snapshot is now the running system: no undo entry until the next update
+    rm -rf "$UNDO"
+    write_index "$TOP/$sv"
+    sync
+    log "done: the system from $(info_get "$id" date) is back. Your files in /home were not changed."
+    log "the replaced system is kept as @old-$stamp until the next restore"
+}
+
+cmd_restore() {
+    local id=${1:-} yes=${2:-}
+    need_root
+    is_btrfs || die "undo needs a Btrfs system"
+    lock; mount_top; trap cleanup EXIT
+    if [[ $id == last || -z $id ]]; then   # the newest before-update snapshot
+        local i; id=""
+        for i in $(ids); do [[ $(info_get "$i" kind) == auto ]] && id=$i; done
+        [[ -n $id ]] || id=$(ids | tail -n1)
+    fi
+    [[ -n $id ]] || die "there are no snapshots yet"
+    if [[ $yes != -y && -t 0 ]]; then
+        echo "Go back to snapshot $id from $(info_get "$id" date)?"
+        echo "  $(info_get "$id" description)"
+        echo "Programs installed or updated after it are undone; your files in /home are kept."
+        read -rp "Restore and then restart? [y/N] " a
+        [[ $a == [Yy]* ]] || exit 0
+    fi
+    restore_snapshot "$id"
+    refresh_boot
+    echo
+    echo "Restart your computer to finish."
+}
+
+cmd_delete() {
+    local id=${1:?usage: kabalos-snapshot delete <id>}
+    need_root; is_btrfs || die "undo needs a Btrfs system"
+    lock; mount_top; trap cleanup EXIT
+    [[ -d $TOP/@snapshots/$id/snapshot ]] || die "no snapshot $id"
+    delete_snapshot "$id"; gc_store; write_index; update_undo_entry
+    log "deleted snapshot $id"
+}
+
+# Run by kabalos-undo.service when "Undo last update" is picked in the boot menu
+cmd_boot_restore() {
+    local id
+    id=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^kabalos\.undo=//p' | head -n1)
+    say() { echo "$*" > /dev/console 2>/dev/null; command -v plymouth >/dev/null && plymouth display-message --text="$*" 2>/dev/null; echo "$*"; }
+    [[ -n $id ]] || { say "Kabalos OS: no snapshot was given"; return 1; }
+    say "Kabalos OS: undoing the last update (snapshot $id)…"
+    lock; mount_top; trap cleanup EXIT
+    if ( restore_snapshot "$id" ); then
+        refresh_boot
+        say "Kabalos OS: the update was undone. Restarting…"
+        sleep 3
+    else
+        say "Kabalos OS: undo failed. Restarting into the current system…"
+        sleep 10
+        return 1
+    fi
+}
+
+cmd_status() {
+    if ! is_btrfs; then echo "unavailable: the system is not on Btrfs"; exit 1; fi
+    if in_snapshot; then echo "running from a snapshot"; exit 0; fi
+    if [[ -r $UNDO/info ]]; then
+        echo "available: $(sed -n 's/^date=//p' "$UNDO/info") ($(sed -n 's/^description=//p' "$UNDO/info"))"
+    else
+        echo "available"
+    fi
+}
+
+case ${1:-} in
+    create)  shift; cmd_create "$@" ;;
+    list)    shift; cmd_list "$@" ;;
+    restore) shift; cmd_restore "$@" ;;
+    delete)  shift; cmd_delete "$@" ;;
+    status)  cmd_status ;;
+    boot-restore) need_root; cmd_boot_restore ;;
+    *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

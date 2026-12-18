@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# kabalos-drivers: graphics drivers on Kabalos OS.
+#
+#   kabalos-drivers status [--plain]    graphics cards and the drivers they use
+#   kabalos-drivers auto                install the recommended drivers for this PC
+#   kabalos-drivers install <choice>    install one of:
+#       nvidia-open     NVIDIA's open kernel modules (GTX 16 / RTX 20 and newer)
+#       nvidia-legacy   NVIDIA 580 series (GTX 900 / 10 series, from the AUR)
+#       nouveau         the open-source NVIDIA driver (removes NVIDIA's driver)
+#       amd | intel     Mesa, Vulkan and video decoding (with 32-bit libraries for games)
+#       rocm            AMD ROCm for AI and compute (HIP, OpenCL)
+#       cuda            NVIDIA CUDA toolkit (large: about 5 GB)
+#       intel-compute   Intel OpenCL and Level Zero
+set -uo pipefail
+. /usr/local/lib/kabalos/common.sh
+
+gpus() { lspci -nn 2>/dev/null | grep -Ei 'vga|3d controller|display controller' || true; }
+has_vendor() { grep -qiE "\[($1):" <<<"$(gpus)"; }
+
+nvidia_newest_id() {
+    local ids
+    ids=$(gpus | grep -oiE '\[10de:[0-9a-f]{4}\]' | cut -c7-10)
+    for i in $ids; do printf '%d\n' "0x$i"; done | sort -n | tail -n1
+}
+
+initramfs_without_kms() { sed -i -E 's/^(HOOKS=.*) kms /\1 /' /etc/mkinitcpio.conf; }
+initramfs_with_kms() {
+    grep -Eq '^HOOKS=.*\bkms\b' /etc/mkinitcpio.conf || sed -i -E 's/^(HOOKS=.*)\bmodconf\b/\1modconf kms/' /etc/mkinitcpio.conf
+}
+rebuild() { k_step "Rebuilding the boot images"; mkinitcpio -P >/dev/null && k_info "done"; }
+
+nvidia_pkgs=(nvidia-open-dkms nvidia-utils lib32-nvidia-utils nvidia-settings libva-nvidia-driver)
+
+install_nvidia_open() {
+    k_step "Installing NVIDIA open kernel modules"
+    # shellcheck disable=SC2046
+    pacman -S --needed --noconfirm $(k_kernel_headers) "${nvidia_pkgs[@]}" || k_die "could not install the NVIDIA driver"
+    initramfs_without_kms
+    systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service 2>/dev/null || true
+    rebuild
+}
+
+install_nvidia_legacy() {
+    k_step "Installing the NVIDIA 580 driver (GTX 900 / 10 series)"
+    # shellcheck disable=SC2046
+    pacman -S --needed --noconfirm $(k_kernel_headers) || true
+    local ok=1
+    if pacman -Si nvidia-580xx-dkms &>/dev/null; then
+        pacman -S --needed --noconfirm nvidia-580xx-dkms nvidia-580xx-utils lib32-nvidia-580xx-utils && ok=0
+    else
+        k_install_any nvidia-580xx-dkms && k_install_any nvidia-580xx-utils && k_install_any lib32-nvidia-580xx-utils && ok=0
+    fi
+    (( ok == 0 )) || k_die "could not install the NVIDIA 580 driver"
+    initramfs_without_kms
+    rebuild
+}
+
+install_nouveau() {
+    k_step "Switching to the open-source nouveau driver"
+    local remove=() p
+    for p in "${nvidia_pkgs[@]}" nvidia-580xx-dkms nvidia-580xx-utils lib32-nvidia-580xx-utils; do
+        k_installed "$p" && remove+=("$p")
+    done
+    (( ${#remove[@]} )) && pacman -Rns --noconfirm "${remove[@]}"
+    pacman -S --needed --noconfirm mesa lib32-mesa vulkan-nouveau || k_die "could not install nouveau"
+    initramfs_with_kms
+    rebuild
+}
+
+install_mesa() {   # amd | intel
+    k_step "Installing $1 graphics drivers"
+    case $1 in
+        amd)   pacman -S --needed --noconfirm mesa lib32-mesa vulkan-radeon lib32-vulkan-radeon ;;
+        intel) pacman -S --needed --noconfirm mesa lib32-mesa vulkan-intel lib32-vulkan-intel intel-media-driver ;;
+    esac || k_die "could not install the $1 drivers"
+}
+
+cmd_auto() {
+    local g; g=$(gpus)
+    k_step "Graphics: ${g:-none found}"
+    if has_vendor 10de; then
+        if (( $(nvidia_newest_id) >= 0x1e00 )); then install_nvidia_open
+        else k_info "older NVIDIA card: using the open-source nouveau driver"
+             pacman -S --needed --noconfirm mesa lib32-mesa vulkan-nouveau
+        fi
+    fi
+    has_vendor '1002|1022' && install_mesa amd
+    has_vendor 8086 && install_mesa intel
+    true
+}
+
+cmd_status() {
+    local plain=0 line slot desc drv
+    [[ ${1:-} == --plain ]] && plain=1
+    while read -r line; do
+        [[ -z $line ]] && continue
+        slot=${line%% *}
+        desc=$(sed -E 's/^[^ ]+ [^:]+: //' <<<"$line")
+        drv=$(lspci -k -s "$slot" 2>/dev/null | sed -n 's/.*Kernel driver in use: //p')
+        if (( plain )); then printf 'gpu\t%s\t%s\n' "${drv:-none}" "$desc"
+        else printf '%s\n   driver in use: %s\n' "$desc" "${drv:-none}"
+        fi
+    done <<<"$(gpus)"
+    local p list=()
+    for p in nvidia-open-dkms nvidia-580xx-dkms vulkan-nouveau vulkan-radeon vulkan-intel intel-media-driver \
+             rocm-hip-runtime cuda intel-compute-runtime; do
+        k_installed "$p" && list+=("$p")
+    done
+    if (( plain )); then printf 'packages\t%s\n' "${list[*]}"
+        local rec=""
+        if has_vendor 10de; then (( $(nvidia_newest_id) >= 0x1e00 )) && rec+="nvidia-open " || rec+="nouveau nvidia-legacy "; fi
+        has_vendor '1002|1022' && rec+="amd rocm "
+        has_vendor 8086 && rec+="intel intel-compute "
+        has_vendor 10de && rec+="cuda "
+        printf 'choices\t%s\n' "$rec"
+    else
+        echo; echo "Driver packages: ${list[*]:-none}"
+    fi
+}
+
+case ${1:-} in
+    status) shift; cmd_status "$@" ;;
+    auto) k_need_root; cmd_auto ;;
+    install)
+        k_need_root
+        case ${2:-} in
+            nvidia-open) install_nvidia_open ;;
+            nvidia-legacy) install_nvidia_legacy ;;
+            nouveau) install_nouveau ;;
+            amd|intel) install_mesa "$2" ;;
+            rocm) k_step "Installing AMD ROCm"; pacman -S --needed --noconfirm rocm-hip-runtime rocm-opencl-runtime ;;
+            cuda) k_step "Installing CUDA (large download)"; pacman -S --needed --noconfirm cuda ;;
+            intel-compute) k_step "Installing Intel compute"; pacman -S --needed --noconfirm intel-compute-runtime level-zero-loader ;;
+            *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+        esac
+        k_step "Done"; k_info "Restart your computer to use the new driver." ;;
+    *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

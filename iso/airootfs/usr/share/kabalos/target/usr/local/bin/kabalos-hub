@@ -1,0 +1,3 @@
+#!/bin/sh
+# Kabalos Hub: updates, undo, apps, gaming, drivers, kernels, Secure Boot, modes, look, doctor
+exec /usr/bin/python3 /usr/local/lib/kabalos/hub.py "$@"

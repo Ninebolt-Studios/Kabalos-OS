@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Root actions for Kabalos Hub, run through pkexec (polkit action org.kabalos.hub.run).
+# Only the commands below are allowed.
+set -uo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin
+# the person who clicked, so AUR builds and user settings use their account
+if [[ -n ${PKEXEC_UID:-} ]]; then SUDO_USER=$(id -nu "$PKEXEC_UID"); export SUDO_USER; fi
+ok_word() { [[ $1 =~ ^[A-Za-z0-9._+@/:-]+$ && $1 != -* ]]; }
+for a in "$@"; do [[ $a == --* ]] || ok_word "$a" || { echo "hub-root: refused argument: $a" >&2; exit 2; }; done
+cmd=${1:-}; shift || true
+case $cmd in
+    snapshot)   case ${1:-} in create|restore|delete) exec kabalos-snapshot "$@" ;; esac ;;
+    update)     exec kabalos-update -y "$@" ;;
+    drivers)    case ${1:-} in auto|install) exec kabalos-drivers "$@" ;; esac ;;
+    kernel)     case ${1:-} in install|remove|default) exec kabalos-kernel "$@" ;; esac ;;
+    gaming)     case ${1:-} in setup|controllers) exec kabalos-gaming "$@" ;; esac ;;
+    secureboot) case ${1:-} in status|find-keys|import|create|sign) exec kabalos-secureboot "$@" ;; esac ;;
+    anticheat)  case ${1:-} in enable|setup) exec kabalos-anticheat "$@" ;; esac ;;
+    doctor)     exec kabalos-doctor "$@" ;;
+    power)      case ${1:-} in on|off|set) exec kabalos-power "$@" ;; esac ;;
+    lite)       case ${1:-} in on|off) exec kabalos-mode --system lite "$1" ;; esac ;;
+    apps)       case ${1:-} in install|remove) exec kabalos-apps "$@" ;; esac ;;
+    dns)        exec kabalos-dns "$@" ;;
+esac
+echo "hub-root: not allowed: $cmd $*" >&2
+exit 2

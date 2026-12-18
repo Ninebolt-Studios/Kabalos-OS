@@ -75,6 +75,8 @@ nav .btn{min-height:40px;padding:0 16px}
 
 /* cpu levels */
 .cpu{background:var(--bg2)}
+.shot{display:block;width:100%;height:auto;margin-top:36px;border-radius:18px;border:1px solid var(--line);box-shadow:0 30px 90px rgba(0,0,0,.45)}
+code{font-family:ui-monospace,monospace;font-size:.92em;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
 .split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:56px;align-items:center}
 @media(max-width:900px){.split{grid-template-columns:minmax(0,1fr)}}
 .levels{display:grid;gap:12px}
@@ -139,6 +141,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-bet
     </a>
     <div class="links">
       <a href="#features">Features</a>
+      <a href="#hub">Kabalos Hub</a>
       <a href="#cpu">Optimization</a>
       <a href="#desktops">Desktops</a>
       <a href="#install">Install</a>
@@ -246,7 +249,16 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-bet
   </div>
 </section>
 
-<section class="band cpu" id="cpu">
+<section class="band cpu" id="hub">
+  <div class="wrap">
+    <h2>Kabalos Hub: your whole PC in one app</h2>
+    <p class="lead">Updates, undo, apps, gaming, drivers, kernels, Secure Boot and the look of your desktop, with buttons instead of commands. It opens on your first start, and every button has a <code>kabalos</code> command behind it too.</p>
+    <img class="shot" src="/hub.webp" width="1180" height="484" alt="Kabalos Hub showing the Look page with Kabalos Dark, Kabalos Light and Automatic" loading="lazy">
+    <div class="grid" id="hubfeats"></div>
+  </div>
+</section>
+
+<section class="band" id="cpu">
   <div class="wrap split">
     <div>
       <h2>Packages compiled for your CPU</h2>
@@ -257,7 +269,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-bet
   </div>
 </section>
 
-<section class="band" id="desktops">
+<section class="band cpu" id="desktops">
   <div class="wrap">
     <h2>Your desktop, your choice</h2>
     <p class="lead">Pick one in the installer. Each comes set up with audio, fonts, a browser and its own login screen.</p>
@@ -265,15 +277,15 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-bet
   </div>
 </section>
 
-<section class="band cpu" id="boot">
+<section class="band" id="boot">
   <div class="wrap">
     <h2>Pick your boot loader</h2>
-    <p class="lead">Boot entries update themselves whenever you install or remove a kernel.</p>
+    <p class="lead">Boot entries update themselves whenever you install or remove a kernel. Every menu gets the Kabalos look and an “Undo last update” entry.</p>
     <div class="boots" id="boots"></div>
   </div>
 </section>
 
-<section class="band" id="install">
+<section class="band cpu" id="install">
   <div class="wrap">
     <h2>Installed in four steps</h2>
     <p class="lead">The Calamares installer does the hard parts of an Arch install for you.</p>
@@ -325,7 +337,11 @@ const ic={
  box:'<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
  game:'<path d="M6 11h4M8 9v4"/><circle cx="16" cy="10" r="1"/><circle cx="18" cy="13" r="1"/><path d="M7 5h10a5 5 0 0 1 5 5v2a5 5 0 0 1-9 3h-2a5 5 0 0 1-9-3v-2a5 5 0 0 1 5-5z"/>',
  snap:'<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>',
- shield:'<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>'
+ shield:'<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+ bat:'<rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2M6 10v4M10 10v4"/>',
+ doc:'<path d="M3 12h4l2-5 4 10 2-5h6"/>',
+ paint:'<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" style="fill:var(--mint)"/>',
+ store:'<path d="M4 7h16l-1.5 12a2 2 0 0 1-2 1.8h-9a2 2 0 0 1-2-1.8z"/><path d="M9 7a3 3 0 0 1 6 0"/>'
 };
 const feats=[
  ['cpu','Built for your processor','x86-64-v3, x86-64-v4 and AMD Zen 4/5 builds are chosen automatically from what your CPU supports.'],
@@ -337,8 +353,20 @@ const feats=[
  ['shield','Pick where your internet goes','Choose your DNS in the installer: Cloudflare, Google, Quad9 (blocks malware), AdGuard (blocks ads) or Mullvad. Lookups are encrypted when your network allows it. Change it later with kabalos-dns.'],
  ['game','Ready for games, even Fortnite','Steam and Proton work out of the box. Tick anti-cheat in the installer and Kabalos OS sets up an Epic-trusted kernel for Fortnite and other Easy Anti-Cheat games.'],
  ['box','The whole Arch world','pacman, the AUR with paru, and Flatpak. Anything you build yourself is compiled with -march=native.'],
- ['snap','One command to update','kabalos-update updates system packages, the AUR and Flatpak, shows Arch news first and tells you when to restart. A notification lets you know when updates are ready.']
+ ['snap','One command to update','kabalos-update updates system packages, the AUR and Flatpak, shows Arch news first and tells you when to restart. A snapshot is saved first, so any update can be undone.']
 ];
+const hubfeats=[
+ ['snap','Undo any update','A Btrfs snapshot is saved before every update. Broke something? Undo it in Kabalos Hub, with kabalos undo, or pick “Undo last update” in the boot menu when the PC won\'t start. Your files are never touched.'],
+ ['game','One-click gaming','Steam, Proton-GE, Heroic for Epic Games and GOG, Lutris, MangoHud, GameMode and Gamescope in one go, plus Xbox, PlayStation and Switch controllers.'],
+ ['bolt','Game mode and Lite mode','Game mode gives games full CPU speed and pauses background work, by itself while a game runs. Lite mode turns off background extras to save RAM on smaller PCs.'],
+ ['bat','Battery saver','On laptops Kabalos switches to power-saver when you unplug and back when you plug in.'],
+ ['gpu','Drivers and kernels','Switch graphics drivers, add ROCm or CUDA, and install, remove or pick your default kernel with one click.'],
+ ['store','App store','Popular apps like Discord, Spotify, OBS and Blender, sorted by category. Search, click Install, done. No package names needed.'],
+ ['shield','Secure Boot made easy','Dual booting with another Linux that uses Secure Boot? Kabalos finds its keys and signs itself with them, so you never reset your firmware. Updates are signed automatically.'],
+ ['doc','Kabalos doctor','Finds common problems, like a broken keyring, old mirrors, a full disk, a missing driver or unsigned boot files, and fixes them.'],
+ ['paint','Dark, light or automatic','Kabalos Dark and Kabalos Light with matching wallpapers, Konsole colors, login screen, boot splash and themed rEFInd, Limine and GRUB boot menus.']
+];
+document.getElementById('hubfeats').innerHTML=hubfeats.map(([i,t,d])=>`<div class="card"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">${ic[i]}</svg></div><h3>${t}</h3><p>${d}</p></div>`).join('');
 document.getElementById('feats').innerHTML=feats.map(([i,t,d])=>`<div class="card"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">${ic[i]}</svg></div><h3>${t}</h3><p>${d}</p></div>`).join('');
 
 const lv=[
@@ -379,7 +407,9 @@ const qs=[
  ['Can I play Fortnite?','Yes, on PCs with UEFI, TPM 2.0 and Secure Boot. Epic\'s anti-cheat only accepts kernels signed with a key it trusts, so Kabalos OS adds a second boot entry with CachyOS\'s Epic-trusted anti-cheat kernel. Choose anti-cheat in the installer, or run kabalos-anticheat setup later, and it walks you through Secure Boot. Your normal kernel stays the default.'],
  ['Can I dual-boot with Windows?','Yes. Choose "Install alongside" in the installer. GRUB and rEFInd detect Windows automatically; with Limine or systemd-boot, use your PC\'s boot menu to pick Windows.'],
  ['Why does the installer need internet?','It downloads the newest packages built for your CPU instead of copying an older generic image, so your system is up to date from the first boot.'],
- ['How do I update?','Run kabalos-update in a terminal, or open Update Kabalos OS from the app menu. kabalos-update --check lists what is waiting, and --clean also clears old packages.'],
+ ['How do I update?','Open Kabalos Hub and click Update, or run kabalos-update in a terminal. kabalos-update --check lists what is waiting, and --clean also clears old packages.'],
+ ['What if an update breaks something?','Undo it. Kabalos OS saves a Btrfs snapshot of the system before every update. Click Undo in Kabalos Hub or run kabalos undo, then restart. If the PC won\'t start at all, pick “Undo last update” in the boot menu. Your home folder is never rolled back. Undo needs the Btrfs file system, which the installer uses by default.'],
+ ['My PC has little RAM. Will it run?','Yes. Turn on Lite mode in Kabalos Hub (or run kabalos lite on): it switches off background extras like file indexing, printing and desktop effects you don\'t need. Light desktops like Xfce, LXQt or a tiling window manager use the least memory.'],
  ['Can I change the optimization level later?','Yes. Run sudo kabalos-pacman-conf v3 | sudo tee /etc/pacman.conf (or v4, znver4, generic, arch), then sudo pacman -Syyu.']
 ];
 document.getElementById('qs').innerHTML=qs.map(([q,a])=>`<details><summary>${q}</summary><p>${a}</p></details>`).join('');

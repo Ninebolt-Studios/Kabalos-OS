@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Kabalos Hub
+GenericName=System Settings for Kabalos OS
+Comment=Updates and undo, apps, gaming, drivers, kernels, Secure Boot, Game and Lite mode, look
+Exec=kabalos-hub
+Icon=kabalos
+Terminal=false
+Categories=System;Settings;
+Keywords=kabalos;update;undo;snapshot;drivers;kernel;gaming;steam;secure boot;anticheat;fortnite;theme;doctor;
+StartupWMClass=kabalos-hub

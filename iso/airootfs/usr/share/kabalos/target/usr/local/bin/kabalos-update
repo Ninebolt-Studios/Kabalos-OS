@@ -6,6 +6,7 @@
 #   kabalos-update --check     only list available updates
 #   kabalos-update --mirrors   rank the fastest Arch mirrors first
 #   kabalos-update --clean     also clear old package cache and orphans
+#   kabalos-update --undo      go back to how the system was before the last update
 #
 # Run it as your normal user; it asks for your password when needed.
 set -uo pipefail
@@ -38,6 +39,7 @@ Usage: kabalos-update [options]
   -c, --check      list available updates and exit
   -m, --mirrors    rank Arch mirrors by speed before updating
       --clean      remove old cached packages and unused dependencies
+      --undo       undo the last update (Btrfs snapshot), then restart
       --no-aur     skip AUR packages
       --no-flatpak skip Flatpak apps
       --notify     check quietly and show a desktop notification (used by the timer)
@@ -54,6 +56,7 @@ while (( $# )); do
         --no-aur) aur=0 ;;
         --no-flatpak) flatpak=0 ;;
         --notify) notify=1 ;;
+        --undo) exec sudo /usr/local/bin/kabalos-snapshot restore last ;;
         -h|--help) usage; exit 0 ;;
         -V|--version) echo "kabalos-update $VERSION"; exit 0 ;;
         *) usage; exit 1 ;;
@@ -134,6 +137,9 @@ fi
 
 before=$(pacman -Q)
 
+# a snapshot is taken automatically before pacman changes anything; give it a name
+"${SUDO[@]}" sh -c 'mkdir -p /run/kabalos && echo "Before kabalos-update on $(date "+%a %d %b %H:%M")" > /run/kabalos/snapshot-description' 2>/dev/null || true
+
 # 3. Keyrings first, so new signing keys never break the update
 step "Updating signing keys"
 keyrings=(archlinux-keyring)
@@ -195,4 +201,9 @@ grep -Eq '^(linux.*|nvidia.*|systemd|glibc|mesa|amd-ucode|intel-ucode|linux-firm
 if (( reboot )); then
     printf '   %sRestart your computer to finish:%s the kernel, drivers or core system were updated.\n' "$Y" "$N"
 fi
+if [[ $(findmnt -no FSTYPE / 2>/dev/null) == btrfs ]]; then
+    info "Something broke? Undo this update with: kabalos-update --undo"
+    info "(or pick \"Undo last update\" in the boot menu if the system doesn't start)"
+fi
+"${SUDO[@]}" rm -f /run/kabalos/snapshot-description 2>/dev/null || true
 exit 0

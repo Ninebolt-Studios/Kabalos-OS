@@ -1,0 +1,11 @@
+[Unit]
+Description=Kabalos OS battery saver (power profile for charger or battery)
+After=power-profiles-daemon.service
+Wants=power-profiles-daemon.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kabalos-power auto
+
+[Install]
+WantedBy=multi-user.target

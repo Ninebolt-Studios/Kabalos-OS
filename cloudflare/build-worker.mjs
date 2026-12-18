@@ -6,8 +6,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 const dir = new URL("../website/", import.meta.url);
 const html = readFileSync(new URL("index.html", dir), "utf8");
 const svg = readFileSync(new URL("favicon.svg", dir), "utf8");
+const hub = readFileSync(new URL("hub.webp", dir)).toString("base64");
 const src = `const HTML = ${JSON.stringify(html)};
 const SVG = ${JSON.stringify(svg)};
+const HUB = Uint8Array.from(atob(${JSON.stringify(hub)}), (c) => c.charCodeAt(0));
 const RELEASE = "https://github.com/Ninebolt-Studios/Kabalos-OS/releases/download/iso/";
 const FILES = { "kabalos-latest-x86_64.iso": "application/octet-stream", "SHA256SUMS": "text/plain; charset=utf-8" };
 const sec = {
@@ -48,6 +50,8 @@ export default {
     }
     if (pathname === "/favicon.svg" || pathname === "/favicon.ico")
       return new Response(SVG, { headers: { ...sec, "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" } });
+    if (pathname === "/hub.webp")
+      return new Response(HUB, { headers: { ...sec, "content-type": "image/webp", "cache-control": "public, max-age=86400" } });
     if (pathname === "/" || pathname === "/index.html")
       return new Response(HTML, { headers: { ...sec, "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
     return Response.redirect(new URL("/", req.url).toString(), 302);

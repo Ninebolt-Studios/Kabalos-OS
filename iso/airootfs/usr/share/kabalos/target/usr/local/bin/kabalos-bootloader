@@ -3,8 +3,13 @@
 #   kabalos-bootloader install <grub|systemd-boot|limine|refind>
 #   kabalos-bootloader refresh   # rewrite boot entries (run by a pacman hook)
 #   kabalos-bootloader ensure    # install GRUB if nothing was installed
+#   kabalos-bootloader default <kernel>   # start this kernel by default (e.g. linux-kabalos)
+#   kabalos-bootloader status    # which boot loader and default kernel
 set -euo pipefail
 STATE=/etc/kabalos/bootloader
+DEFAULT_KERNEL=/etc/kabalos/default-kernel
+THEME=/usr/share/kabalos/boot          # Kabalos boot menu artwork
+UNDO=/boot/kabalos-undo                # written by kabalos-snapshot
 log() { echo "[kabalos-bootloader] $*"; }
 
 uefi() { [[ -d /sys/firmware/efi ]]; }
@@ -28,20 +33,27 @@ crypt_opt() {   # cryptdevice= for an encrypted root, or nothing
 
 # zswap off: zram already compresses swap in RAM, both at once waste memory
 COMMON_OPTS="nowatchdog zswap.enabled=0 loglevel=3 quiet"
+# the Kabalos boot splash
+if pacman -Q plymouth &>/dev/null; then COMMON_OPTS+=" splash"; fi
 
 kernel_cmdline() {
     local opts fsroot
     opts="$(crypt_opt) root=UUID=$(findmnt -no UUID /) rw"
     fsroot=$(findmnt -no FSROOT /)
+    # while running from a snapshot (undo), entries must still point at the system
+    [[ $fsroot == /@snapshots/* ]] && fsroot=/@
     if [[ $(findmnt -no FSTYPE /) == btrfs && $fsroot != / ]]; then opts+=" rootflags=subvol=${fsroot#/}"; fi
     echo "${opts# } $COMMON_OPTS"
 }
 
-kernels() {   # names like linux-kabalos, linux-zen; the anti-cheat kernel has its own entry
-    local f
+kernels() {   # names like linux-kabalos, linux-zen, the default first; the anti-cheat kernel has its own entry
+    local f d
+    d=$(cat "$DEFAULT_KERNEL" 2>/dev/null || true)
+    [[ -n $d && -e /boot/vmlinuz-$d ]] && echo "$d"
     for f in /boot/vmlinuz-*; do
-        [[ -e $f && $f != *-eac ]] && echo "${f#/boot/vmlinuz-}"
+        [[ -e $f && $f != *-eac && $f != *.png && $f != "/boot/vmlinuz-$d" ]] && echo "${f#/boot/vmlinuz-}"
     done
+    true
 }
 
 # microcode is needed as a separate initrd only if mkinitcpio does not embed it
@@ -49,6 +61,7 @@ ucode_images() {
     grep -Eq '^HOOKS=.*\bmicrocode\b' /etc/mkinitcpio.conf 2>/dev/null && return 0
     local u
     for u in amd-ucode.img intel-ucode.img; do [[ -e /boot/$u ]] && echo "$u"; done
+    true
 }
 
 disk_of() { echo "/dev/$(lsblk -no PKNAME "$1" | head -n1)"; }
@@ -70,7 +83,71 @@ efi_entry() {   # label loader-path-on-esp
 
 need() { pacman -S --needed --noconfirm "$@"; }
 
+# ---------------- "Undo last update" entry (see kabalos-snapshot) ----------------
+undo_load() {   # sets UNDO_ID UNDO_DATE UNDO_KERNEL; false if there is nothing to undo
+    UNDO_ID='' UNDO_DATE='' UNDO_KERNEL=''
+    [[ -r $UNDO/info && $(findmnt -no FSTYPE /) == btrfs ]] || return 1
+    UNDO_ID=$(sed -n 's/^id=//p' "$UNDO/info")
+    UNDO_DATE=$(sed -n 's/^date=//p' "$UNDO/info")
+    UNDO_KERNEL=$(sed -n 's/^kernel=//p' "$UNDO/info")
+    [[ -n $UNDO_ID ]]
+}
+undo_on_esp() { [[ -f $UNDO/vmlinuz && -f $UNDO/initramfs.img ]]; }
+undo_title() { echo "Undo last update (back to $UNDO_DATE)"; }
+undo_opts() {   # boot the snapshot read-only and run the restore instead of the desktop
+    local o
+    o=$(kernel_cmdline | sed -E 's/ rootflags=subvol=[^ ]*//; s/ rw( |$)/ ro\1/; s/ (quiet|splash)//g')
+    echo "$o rootflags=subvol=@snapshots/$UNDO_ID/snapshot kabalos.undo=$UNDO_ID systemd.unit=kabalos-undo.target"
+}
+
+# ---------------- artwork ----------------
+theme_to_esp() {   # copy the boot menu background next to the boot loader
+    local esp; esp=$(esp_path) || return 0
+    [[ -f $THEME/background.png ]] || return 0
+    mkdir -p "$esp/kabalos"
+    cp -f "$THEME/background.png" "$esp/kabalos/background.png"
+}
+
 # ---------------- GRUB ----------------
+grub_extras() {   # Kabalos background, default kernel and the undo entry script
+    local k
+    if [[ -f $THEME/background.png ]]; then
+        mkdir -p /boot/grub/themes/kabalos
+        cp -f "$THEME/background.png" /boot/grub/themes/kabalos/background.png
+        sed -i '/^#\?GRUB_BACKGROUND=/d' /etc/default/grub
+        echo 'GRUB_BACKGROUND="/boot/grub/themes/kabalos/background.png"' >> /etc/default/grub
+        grep -q '^GRUB_COLOR_NORMAL' /etc/default/grub \
+            || printf 'GRUB_COLOR_NORMAL="light-gray/black"\nGRUB_COLOR_HIGHLIGHT="light-cyan/black"\n' >> /etc/default/grub
+    fi
+    k=$(kernels | head -n1)
+    sed -i '/^GRUB_TOP_LEVEL=/d' /etc/default/grub
+    [[ -n $k ]] && echo "GRUB_TOP_LEVEL=\"/boot/vmlinuz-$k\"" >> /etc/default/grub
+    if [[ -d /etc/grub.d ]]; then
+        printf '#!/bin/sh\n# Kabalos OS: "Undo last update" entry\nexec /usr/local/bin/kabalos-bootloader grub-undo-entry\n' \
+            > /etc/grub.d/42_kabalos-undo
+        chmod 755 /etc/grub.d/42_kabalos-undo
+    fi
+}
+
+grub_undo_entry() {   # printed into grub.cfg by /etc/grub.d/42_kabalos-undo
+    local kp ip uuid
+    undo_load || return 0
+    if undo_on_esp; then
+        kp=$(grub-mkrelpath "$UNDO/vmlinuz"); ip=$(grub-mkrelpath "$UNDO/initramfs.img")
+        uuid=$(grub-probe --target=fs_uuid "$UNDO")
+    else   # /boot is inside the Btrfs system, so the snapshot has its own kernel
+        kp="/@snapshots/$UNDO_ID/snapshot/boot/vmlinuz-$UNDO_KERNEL"
+        ip="/@snapshots/$UNDO_ID/snapshot/boot/initramfs-$UNDO_KERNEL.img"
+        uuid=$(findmnt -no UUID /)
+    fi
+    printf "menuentry '%s' --class kabalos --class gnu-linux {\n" "$(undo_title)"
+    printf '    insmod part_gpt\n    insmod fat\n    insmod btrfs\n'
+    printf '    search --no-floppy --fs-uuid --set=root %s\n' "$uuid"
+    printf "    echo 'Undoing the last update...'\n"
+    printf '    linux %s %s\n' "$kp" "$(undo_opts)"
+    printf '    initrd %s\n}\n' "$ip"
+}
+
 grub_configure() {
     # grub-mkconfig adds root= and the btrfs subvolume itself
     sed -i \
@@ -82,6 +159,7 @@ grub_configure() {
     if [[ -n $(crypt_opt) ]] && ! uefi; then
         sed -i 's|^#\?GRUB_ENABLE_CRYPTODISK=.*|GRUB_ENABLE_CRYPTODISK=y|' /etc/default/grub
     fi
+    grub_extras
     grub-mkconfig -o /boot/grub/grub.cfg
 }
 
@@ -118,6 +196,16 @@ sdboot_entries() {
                 "$esp/loader/entries/kabalos-$k.conf" > "$esp/loader/entries/kabalos-$k-fallback.conf"
         fi
     done
+    if undo_load && undo_on_esp; then
+        {
+            echo "title   $(undo_title)"
+            echo "sort-key zz-kabalos-undo"
+            echo "linux   /kabalos-undo/vmlinuz"
+            for u in $(ucode_images); do echo "initrd  /$u"; done
+            echo "initrd  /kabalos-undo/initramfs.img"
+            echo "options $(undo_opts)"
+        } > "$esp/loader/entries/kabalos-undo.conf"
+    fi
     printf 'default kabalos-%s.conf\ntimeout 3\nconsole-mode max\neditor no\n' "$(kernels | head -n1)" \
         > "$esp/loader/loader.conf"
 }
@@ -137,7 +225,15 @@ limine_entries() {
         echo "timeout: 3"
         echo "remember_last_entry: yes"
         echo "interface_branding: Kabalos OS"
-        echo "interface_branding_colour: 6"
+        echo "interface_branding_colour: 3EF2C8"
+        if [[ -f /boot/kabalos/background.png ]]; then
+            echo "wallpaper: boot():/kabalos/background.png"
+            echo "wallpaper_style: stretched"
+            echo "term_background: 60081014"
+            echo "term_foreground: D8F3EE"
+            echo "term_palette: 0B1418;FF6B6B;3EF2C8;F2C94C;1F8FFF;B48EFF;28C4E4;C8D6D3"
+            echo "term_palette_bright: 4A5A5E;FF8A8A;7CF7DA;F7DB7C;5AAEFF;CBB0FF;6AD8F0;FFFFFF"
+        fi
         echo
         for k in $(kernels); do
             echo "/Kabalos OS ($k)"
@@ -148,6 +244,15 @@ limine_entries() {
             echo "    module_path: boot():/initramfs-$k.img"
             echo
         done
+        if undo_load && undo_on_esp; then
+            echo "/$(undo_title)"
+            echo "    protocol: linux"
+            echo "    path: boot():/kabalos-undo/vmlinuz"
+            echo "    cmdline: $(undo_opts)"
+            for u in $(ucode_images); do echo "    module_path: boot():/$u"; done
+            echo "    module_path: boot():/kabalos-undo/initramfs.img"
+            echo
+        fi
     } > "$conf"
 }
 
@@ -165,9 +270,43 @@ limine_install() {
 
 # ---------------- rEFInd --------------
 refind_entries() {
-    local opts; opts=$(kernel_cmdline)
+    local opts k u dir=/boot/EFI/refind; opts=$(kernel_cmdline)
     printf '"Boot Kabalos OS"  "%s"\n"Boot to terminal"  "%s systemd.unit=multi-user.target"\n' "$opts" "$opts" \
         > /boot/refind_linux.conf
+    [[ -f $dir/refind.conf ]] || return 0
+    # Kabalos theme, default kernel and the undo entry live in kabalos.conf
+    grep -q '^include kabalos.conf' "$dir/refind.conf" || printf '\ninclude kabalos.conf\n' >> "$dir/refind.conf"
+    if [[ -f $THEME/refind/os_kabalos.png ]]; then
+        for k in $(kernels); do cp -f "$THEME/refind/os_kabalos.png" "/boot/vmlinuz-$k.png"; done   # entry icons
+    fi
+    {
+        echo "# written by kabalos-bootloader: Kabalos theme, default kernel, undo entry"
+        if [[ -d $THEME/refind ]]; then
+            mkdir -p "$dir/themes/kabalos"
+            cp -f "$THEME"/refind/*.png "$dir/themes/kabalos/"
+            [[ -f $THEME/background.png ]] && cp -f "$THEME/background.png" "$dir/themes/kabalos/background.png"
+            echo "banner themes/kabalos/background.png"
+            echo "banner_scale fillscreen"
+            echo "selection_big themes/kabalos/selection_big.png"
+            echo "selection_small themes/kabalos/selection_small.png"
+            echo "big_icon_size 128"
+            echo "small_icon_size 48"
+            echo "hideui badges"
+        fi
+        k=$(kernels | head -n1)
+        [[ -n $k ]] && echo "default_selection \"vmlinuz-$k\""
+        if undo_load && undo_on_esp; then
+            echo
+            echo "menuentry \"$(undo_title)\" {"
+            [[ -f $dir/themes/kabalos/os_undo.png ]] && echo "    icon /EFI/refind/themes/kabalos/os_undo.png"
+            echo "    ostype Linux"
+            echo "    loader /kabalos-undo/vmlinuz"
+            for u in $(ucode_images); do echo "    initrd /$u"; done
+            echo "    initrd /kabalos-undo/initramfs.img"
+            echo "    options \"$(undo_opts)\""
+            echo "}"
+        fi
+    } > "$dir/kabalos.conf"
 }
 
 refind_install() {
@@ -188,6 +327,7 @@ case ${1:-} in
             choice=systemd-boot
         fi
         echo "$choice" > "$STATE"
+        theme_to_esp
         case $choice in
             grub) grub_install ;;
             systemd-boot) sdboot_install ;;
@@ -198,13 +338,25 @@ case ${1:-} in
         log "installed $(cat "$STATE")" ;;
     refresh)
         [[ -s $STATE ]] || exit 0
+        theme_to_esp
         case $(cat "$STATE") in
-            grub) grub-mkconfig -o /boot/grub/grub.cfg ;;
+            grub) grub_extras; grub-mkconfig -o /boot/grub/grub.cfg ;;
             systemd-boot) sdboot_entries ;;
             limine) limine_entries ;;
             refind) refind_entries ;;
         esac ;;
     ensure)
         [[ -s $STATE ]] || { log "no boot loader was installed; installing GRUB"; "$0" install grub; } ;;
-    *) echo "usage: $0 install <grub|systemd-boot|limine|refind> | refresh | ensure"; exit 1 ;;
+    default)
+        k=${2:?usage: kabalos-bootloader default <kernel>}
+        [[ -e /boot/vmlinuz-$k ]] || { log "kernel $k is not installed"; exit 1; }
+        mkdir -p /etc/kabalos; echo "$k" > "$DEFAULT_KERNEL"
+        "$0" refresh
+        log "$k now starts by default" ;;
+    status)
+        echo "bootloader=$(cat "$STATE" 2>/dev/null || echo unknown)"
+        echo "default=$(kernels | head -n1)"
+        echo "kernels=$(kernels | tr '\n' ' ')" ;;
+    grub-undo-entry) grub_undo_entry ;;
+    *) echo "usage: $0 install <grub|systemd-boot|limine|refind> | refresh | ensure | default <kernel> | status"; exit 1 ;;
 esac

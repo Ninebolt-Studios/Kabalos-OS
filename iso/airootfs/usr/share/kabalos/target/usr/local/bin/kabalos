@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# kabalos: one command for everything Kabalos OS.
+set -uo pipefail
+B=$'\e[1m' C=$'\e[1;38;2;62;242;200m' N=$'\e[0m'
+[[ -t 1 ]] || { B='' C='' N=''; }
+
+usage() {
+    cat <<EOF
+${C}kabalos${N}: Kabalos OS tools
+
+  ${B}kabalos hub${N}                    open Kabalos Hub (all of this, with buttons)
+  ${B}kabalos update${N}                 update everything (kabalos-update)
+  ${B}kabalos undo${N}                   undo the last update
+  ${B}kabalos snapshot${N} list|create|restore|delete
+  ${B}kabalos doctor${N} [--fix]         find and fix common problems
+  ${B}kabalos install${N} <app>...       install apps (repositories, AUR or Flathub)
+  ${B}kabalos remove${N} <app>...        remove apps
+  ${B}kabalos search${N} <words>         search for apps
+  ${B}kabalos gaming${N} setup|controllers
+  ${B}kabalos game${N} on|off            Game mode
+  ${B}kabalos lite${N} on|off            Lite mode (less RAM in the background)
+  ${B}kabalos power${N} status|on|off    automatic battery saver
+  ${B}kabalos drivers${N} status|auto|install <choice>
+  ${B}kabalos kernel${N} list|install|remove|default <kernel>
+  ${B}kabalos secureboot${N} status|find-keys|import|create|sign
+  ${B}kabalos anticheat${N} setup|status|play
+  ${B}kabalos theme${N} dark|light|auto
+  ${B}kabalos dns${N} ...                change DNS servers
+
+Commands that change the system ask for your password.
+EOF
+}
+
+root() { if (( EUID == 0 )); then "$@"; else sudo "$@"; fi; }
+
+cmd=${1:-help}; shift 2>/dev/null || true
+case $cmd in
+    hub) exec kabalos-hub "$@" ;;
+    update|upgrade) exec kabalos-update "$@" ;;
+    undo) exec kabalos-update --undo ;;
+    snapshot|snapshots)
+        case ${1:-list} in
+            status) exec kabalos-snapshot status ;;
+            *) exec sudo kabalos-snapshot "${@:-list}" ;;
+        esac ;;
+    doctor) if [[ " $* " == *" --fix "* ]]; then exec sudo kabalos-doctor "$@"; else exec kabalos-doctor "$@"; fi ;;
+    install) exec sudo kabalos-apps install "$@" ;;
+    remove|uninstall) exec sudo kabalos-apps remove "$@" ;;
+    search) exec kabalos-apps search "$@" ;;
+    gaming) exec sudo kabalos-gaming "${@:-setup}" ;;
+    game) exec kabalos-mode game "${1:-toggle}" ;;
+    lite) exec kabalos-mode lite "${1:-on}" ;;
+    mode) exec kabalos-mode "$@" ;;
+    power) exec kabalos-power "${@:-status}" ;;
+    drivers)
+        case ${1:-status} in status) exec kabalos-drivers status ;; *) exec sudo kabalos-drivers "$@" ;; esac ;;
+    kernel|kernels)
+        case ${1:-list} in list) exec kabalos-kernel list ;; *) exec sudo kabalos-kernel "$@" ;; esac ;;
+    secureboot|sb)
+        case ${1:-status} in status) exec kabalos-secureboot status ;; *) exec sudo kabalos-secureboot "$@" ;; esac ;;
+    anticheat|eac) exec kabalos-anticheat "$@" ;;
+    theme) exec kabalos-theme "${@:-status}" ;;
+    dns) root kabalos-dns "$@"; exit ;;
+    help|-h|--help) usage ;;
+    *) echo "unknown command: $cmd"; echo; usage; exit 1 ;;
+esac

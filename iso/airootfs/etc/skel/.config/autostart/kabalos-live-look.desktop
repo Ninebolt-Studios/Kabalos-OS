@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Kabalos look (live session)
+Exec=sh -c "sleep 5; kabalos-theme apply"
+NoDisplay=true

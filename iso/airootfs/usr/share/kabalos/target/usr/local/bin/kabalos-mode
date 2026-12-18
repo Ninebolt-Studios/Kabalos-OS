@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# kabalos-mode: Game mode and Lite mode.
+#
+#   kabalos-mode status              show which modes are on
+#   kabalos-mode game on|off         full CPU speed, background indexing and update
+#                                    checks paused (turns on by itself while a game
+#                                    runs with GameMode)
+#   kabalos-mode lite on|off         less RAM and CPU in the background: no KDE Connect,
+#                                    Discover notifier or file indexing, lighter desktop
+#                                    effects, unused printer/network-discovery services off
+#
+# Game mode lasts until you turn it off or log out. Lite mode stays on until
+# you turn it off.
+set -uo pipefail
+. /usr/local/lib/kabalos/common.sh
+
+RUN=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/kabalos-mode
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}
+LITE_USER=$CONF/kabalos/lite
+LITE_SYS=/etc/kabalos/lite-disabled
+quiet=0
+say() { (( quiet )) || echo "$*"; }
+
+kw() { k_have kwriteconfig6 && kwriteconfig6 "$@"; }
+kr() { k_have kreadconfig6 && kreadconfig6 "$@"; }
+qd() { local q; for q in qdbus6 qdbus; do k_have $q && { $q "$@" 2>/dev/null; return; }; done; return 1; }
+profile() { k_have powerprofilesctl && powerprofilesctl get 2>/dev/null; }
+set_profile() {
+    k_have powerprofilesctl || return 1
+    powerprofilesctl set "$1" 2>/dev/null || { [[ $1 == performance ]] && powerprofilesctl set balanced 2>/dev/null; }
+}
+used_mb() { free -m | awk '/^Mem:/{print $3}'; }
+
+# ---------------------------------------------------------------- game
+game_on() {
+    mkdir -p "$RUN"
+    [[ -f $RUN/game ]] && { say "Game mode is already on"; return 0; }
+    profile > "$RUN/profile-before" 2>/dev/null
+    set_profile performance
+    k_have balooctl6 && grep -qi running <<<"$(balooctl6 status 2>/dev/null)" && { balooctl6 suspend >/dev/null 2>&1; touch "$RUN/baloo"; }
+    systemctl --user stop kabalos-update-check.timer 2>/dev/null
+    systemctl --user stop localsearch-3.service tracker-miner-fs-3.service 2>/dev/null
+    touch "$RUN/game"
+    say "Game mode on: power profile $(profile || echo performance), background tasks paused"
+}
+game_off() {
+    [[ -f $RUN/game ]] || { say "Game mode is already off"; return 0; }
+    local before; before=$(cat "$RUN/profile-before" 2>/dev/null)
+    set_profile "${before:-balanced}"
+    [[ -f $RUN/baloo ]] && { balooctl6 resume >/dev/null 2>&1; rm -f "$RUN/baloo"; }
+    systemctl --user start kabalos-update-check.timer 2>/dev/null
+    rm -f "$RUN/game" "$RUN/profile-before"
+    # let the battery saver pick the right profile again
+    [[ -x /usr/local/bin/kabalos-power ]] && systemctl start --no-block kabalos-power.service 2>/dev/null
+    say "Game mode off"
+}
+
+# ---------------------------------------------------------------- lite
+AUTOSTART_OFF=(org.kde.kdeconnect.daemon org.kde.discover.notifier geoclue-demo-agent baloo_file
+               org.gnome.Software tracker-miner-fs-3 localsearch-3 evolution-alarm-notify)
+SYSTEM_OFF=(cups.socket cups.service cups.path avahi-daemon.socket avahi-daemon.service ModemManager.service)
+
+lite_user_on() {
+    mkdir -p "$CONF/autostart" "$(dirname "$LITE_USER")"
+    local a
+    for a in "${AUTOSTART_OFF[@]}"; do
+        [[ -e /etc/xdg/autostart/$a.desktop && ! -e $CONF/autostart/$a.desktop ]] || continue
+        printf '[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n# kabalos-lite\n' "$a" > "$CONF/autostart/$a.desktop"
+    done
+    pkill -u "$(id -u)" -x kdeconnectd 2>/dev/null; pkill -u "$(id -u)" -f DiscoverNotifier 2>/dev/null
+    if k_have kwriteconfig6; then
+        {
+            echo "blur=$(kr --file kwinrc --group Plugins --key blurEnabled)"
+            echo "contrast=$(kr --file kwinrc --group Plugins --key contrastEnabled)"
+            echo "anim=$(kr --file kdeglobals --group KDE --key AnimationDurationFactor)"
+        } > "$LITE_USER"
+        kw --file kwinrc --group Plugins --key blurEnabled false
+        kw --file kwinrc --group Plugins --key contrastEnabled false
+        kw --file kdeglobals --group KDE --key AnimationDurationFactor 0.5
+        qd org.kde.KWin /KWin reconfigure >/dev/null
+        k_have balooctl6 && balooctl6 disable >/dev/null 2>&1
+    else
+        touch "$LITE_USER"
+    fi
+    if k_have gsettings; then
+        gsettings set org.gnome.desktop.interface enable-animations false 2>/dev/null
+    fi
+    systemctl --user mask --now localsearch-3.service tracker-miner-fs-3.service 2>/dev/null
+}
+lite_user_off() {
+    local a f blur contrast anim
+    for a in "${AUTOSTART_OFF[@]}"; do
+        f=$CONF/autostart/$a.desktop
+        grep -q '# kabalos-lite' "$f" 2>/dev/null && rm -f "$f"
+    done
+    if [[ -f $LITE_USER ]] && k_have kwriteconfig6; then
+        blur=$(sed -n 's/^blur=//p' "$LITE_USER"); contrast=$(sed -n 's/^contrast=//p' "$LITE_USER")
+        anim=$(sed -n 's/^anim=//p' "$LITE_USER")
+        if [[ -n $blur ]]; then kw --file kwinrc --group Plugins --key blurEnabled "$blur"; else kw --file kwinrc --group Plugins --key blurEnabled --delete; fi
+        if [[ -n $contrast ]]; then kw --file kwinrc --group Plugins --key contrastEnabled "$contrast"; else kw --file kwinrc --group Plugins --key contrastEnabled --delete; fi
+        if [[ -n $anim ]]; then kw --file kdeglobals --group KDE --key AnimationDurationFactor "$anim"; else kw --file kdeglobals --group KDE --key AnimationDurationFactor --delete; fi
+        qd org.kde.KWin /KWin reconfigure >/dev/null
+    fi
+    k_have gsettings && gsettings reset org.gnome.desktop.interface enable-animations 2>/dev/null
+    systemctl --user unmask localsearch-3.service tracker-miner-fs-3.service 2>/dev/null
+    rm -f "$LITE_USER"
+}
+
+lite_system_on() {   # root
+    k_need_root
+    mkdir -p /etc/kabalos; : > "$LITE_SYS.new"
+    local u
+    # keep printing if a printer is set up
+    local printers=0; [[ -s /etc/cups/printers.conf ]] && printers=1
+    for u in "${SYSTEM_OFF[@]}"; do
+        [[ $u == cups* ]] && (( printers )) && continue
+        [[ $u == ModemManager.service ]] && k_have mmcli && grep -q /Modem/ <<<"$(mmcli -L 2>/dev/null)" && continue
+        if systemctl is-enabled -q "$u" 2>/dev/null || systemctl is-active -q "$u" 2>/dev/null; then
+            systemctl disable --now "$u" 2>/dev/null && echo "$u" >> "$LITE_SYS.new"
+        fi
+    done
+    cat "$LITE_SYS" 2>/dev/null >> "$LITE_SYS.new"
+    sort -u "$LITE_SYS.new" > "$LITE_SYS"; rm -f "$LITE_SYS.new"
+    true
+}
+lite_system_off() {
+    k_need_root
+    [[ -f $LITE_SYS ]] || return 0
+    local u
+    while read -r u; do [[ -n $u ]] && systemctl enable --now "$u" 2>/dev/null; done < "$LITE_SYS"
+    rm -f "$LITE_SYS"
+}
+
+lite_root() {   # the root half; from the desktop through Kabalos Hub's polkit rule
+    if (( EUID == 0 )); then lite_system_"$1"
+    elif [[ -t 0 ]]; then sudo /usr/local/bin/kabalos-mode --system lite "$1"
+    else pkexec /usr/local/lib/kabalos/hub-root lite "$1"
+    fi
+}
+
+lite_on() {
+    local before after
+    before=$(used_mb)
+    lite_user_on
+    lite_root on || k_warn "system services were left as they are"
+    sleep 2; after=$(used_mb)
+    say "Lite mode on: RAM in use ${before} MB → ${after} MB"
+    say "(Log out and back in for the full effect.)"
+}
+lite_off() {
+    lite_user_off
+    lite_root off || true
+    say "Lite mode off (log out and back in for the full effect)"
+}
+
+status() {
+    echo "game=$([[ -f $RUN/game ]] && echo on || echo off)"
+    echo "lite=$([[ -f $LITE_USER || -f $LITE_SYS ]] && echo on || echo off)"
+    echo "profile=$(profile || echo unknown)"
+    echo "ram_used_mb=$(used_mb)"
+}
+
+[[ ${1:-} == --quiet ]] && { quiet=1; shift; }
+if [[ ${1:-} == --system ]]; then   # root half of Lite mode
+    case ${2:-}-${3:-} in
+        lite-on) lite_system_on ;;
+        lite-off) lite_system_off ;;
+        *) exit 1 ;;
+    esac
+    exit
+fi
+case ${1:-}-${2:-} in
+    status-*) status ;;
+    game-on) game_on ;;
+    game-off) game_off ;;
+    game-toggle) if [[ -f $RUN/game ]]; then game_off; else game_on; fi ;;
+    lite-on) lite_on ;;
+    lite-off) lite_off ;;
+    *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

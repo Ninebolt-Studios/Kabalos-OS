@@ -1,0 +1,6 @@
+# Started instead of the desktop by the "Undo last update" boot entry
+[Unit]
+Description=Kabalos OS: undo the last update
+Requires=sysinit.target kabalos-undo.service
+After=sysinit.target kabalos-undo.service
+AllowIsolate=yes

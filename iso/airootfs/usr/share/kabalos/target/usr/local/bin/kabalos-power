@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# kabalos-power: automatic battery saver for laptops.
+#
+#   kabalos-power status           plugged in or not, current profile, settings
+#   kabalos-power on|off           turn automatic switching on or off
+#   kabalos-power set <ac|battery> <performance|balanced|power-saver>
+#   kabalos-power auto             pick the profile for right now (run by udev when
+#                                  you plug in or unplug, and at startup)
+#
+# Unplugged: power-saver. Plugged in: balanced. Game mode keeps performance.
+set -uo pipefail
+CONF=/etc/kabalos/power
+AUTO=1 AC=balanced BATTERY=power-saver
+# shellcheck disable=SC1090
+[[ -r $CONF ]] && . "$CONF"
+
+has_battery() { local b; for b in /sys/class/power_supply/*; do [[ $(cat "$b/type" 2>/dev/null) == Battery ]] && return 0; done; return 1; }
+on_ac() {
+    local p
+    for p in /sys/class/power_supply/*; do
+        case $(cat "$p/type" 2>/dev/null) in
+            Mains|USB|USB_C|USB_PD) [[ $(cat "$p/online" 2>/dev/null) == 1 ]] && return 0 ;;
+        esac
+    done
+    # no charger reported at all: treat as plugged in unless the battery is discharging
+    for p in /sys/class/power_supply/*; do
+        [[ $(cat "$p/type" 2>/dev/null) == Battery && $(cat "$p/status" 2>/dev/null) == Discharging ]] && return 1
+    done
+    ! ls /sys/class/power_supply/*/online &>/dev/null
+}
+game_mode() { ls /run/user/*/kabalos-mode/game &>/dev/null; }
+save() { mkdir -p /etc/kabalos; printf 'AUTO=%s\nAC=%s\nBATTERY=%s\n' "$AUTO" "$AC" "$BATTERY" > "$CONF"; }
+
+auto() {
+    (( AUTO )) || exit 0
+    has_battery || exit 0
+    command -v powerprofilesctl >/dev/null || exit 0
+    local want
+    if game_mode; then want=performance
+    elif on_ac; then want=$AC
+    else want=$BATTERY
+    fi
+    [[ $(powerprofilesctl get 2>/dev/null) == "$want" ]] && exit 0
+    powerprofilesctl set "$want" 2>/dev/null || { [[ $want == performance ]] && powerprofilesctl set balanced; }
+    echo "power profile: $(powerprofilesctl get 2>/dev/null)"
+}
+
+case ${1:-} in
+    auto) auto ;;
+    on)  (( EUID == 0 )) || exec sudo "$0" "$@"; AUTO=1; save; auto; echo "automatic battery saver on" ;;
+    off) (( EUID == 0 )) || exec sudo "$0" "$@"; AUTO=0; save; echo "automatic battery saver off" ;;
+    set)
+        (( EUID == 0 )) || exec sudo "$0" "$@"
+        case ${2:-}-${3:-} in
+            ac-performance|ac-balanced|ac-power-saver) AC=$3 ;;
+            battery-performance|battery-balanced|battery-power-saver) BATTERY=$3 ;;
+            *) echo "usage: kabalos-power set <ac|battery> <performance|balanced|power-saver>"; exit 1 ;;
+        esac
+        save; auto ;;
+    status)
+        echo "laptop=$(has_battery && echo yes || echo no)"
+        echo "plugged_in=$(on_ac && echo yes || echo no)"
+        echo "auto=$( (( AUTO )) && echo on || echo off)"
+        echo "ac=$AC"
+        echo "battery=$BATTERY"
+        echo "profile=$(powerprofilesctl get 2>/dev/null || echo unknown)" ;;
+    *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

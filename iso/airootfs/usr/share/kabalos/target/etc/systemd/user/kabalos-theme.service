@@ -1,0 +1,7 @@
+[Unit]
+Description=Kabalos OS: switch between light and dark (automatic theme)
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kabalos-theme apply
