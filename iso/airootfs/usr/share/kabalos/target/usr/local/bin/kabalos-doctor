@@ -57,7 +57,7 @@ check_all() {
     else add disk ok "Disk space" "$(( mf / 1024 )) GB free" 0; fi
 
     # EFI partition space
-    if mountpoint -q /boot && [[ $(findmnt -no FSTYPE /boot) == vfat ]]; then
+    if mountpoint -q /boot && [[ $(findmnt -fno FSTYPE /boot) == vfat ]]; then
         local bf; bf=$(free_mb /boot)
         if (( bf < 60 )); then add esp warn "Boot partition" "only ${bf} MB free: kernel updates may fail" 1
         else add esp ok "Boot partition" "${bf} MB free" 0; fi
@@ -107,7 +107,7 @@ check_all() {
     else add orphans ok "Unused packages" "none" 0; fi
 
     # undo
-    if [[ $(findmnt -no FSTYPE /) == btrfs ]]; then
+    if [[ $(findmnt -fno FSTYPE /) == btrfs ]]; then
         if [[ -s /var/lib/kabalos/snapshots.list ]]; then add undo ok "Undo updates" "$(wc -l < /var/lib/kabalos/snapshots.list) snapshot(s) saved" 0
         else add undo warn "Undo updates" "no snapshot yet: one is made before the next update" 1; fi
     fi

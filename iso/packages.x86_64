@@ -37,6 +37,8 @@ reflector
 cachyos-keyring
 gptfdisk
 parted
+gparted
+xorg-xhost
 btrfs-progs
 dosfstools
 e2fsprogs

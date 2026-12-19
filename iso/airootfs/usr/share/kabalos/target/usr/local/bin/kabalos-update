@@ -201,7 +201,7 @@ grep -Eq '^(linux.*|nvidia.*|systemd|glibc|mesa|amd-ucode|intel-ucode|linux-firm
 if (( reboot )); then
     printf '   %sRestart your computer to finish:%s the kernel, drivers or core system were updated.\n' "$Y" "$N"
 fi
-if [[ $(findmnt -no FSTYPE / 2>/dev/null) == btrfs ]]; then
+if [[ $(findmnt -fno FSTYPE / 2>/dev/null) == btrfs ]]; then
     info "Something broke? Undo this update with: kabalos-update --undo"
     info "(or pick \"Undo last update\" in the boot menu if the system doesn't start)"
 fi

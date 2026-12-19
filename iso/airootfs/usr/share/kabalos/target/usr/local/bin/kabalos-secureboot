@@ -23,7 +23,7 @@ efivar_byte() { [[ -r $EFIVARS/$1-$GV ]] && od -An -t u1 -j 4 -N 1 "$EFIVARS/$1-
 sb_on()      { [[ $(efivar_byte SecureBoot) == 1 ]]; }
 setup_mode() { [[ $(efivar_byte SetupMode) == 1 ]]; }
 have_keys()  { [[ -f $SB/keys/db/db.key || -f /etc/kabalos/secureboot-keys ]]; }
-esp() { local p; for p in /boot /efi /boot/efi; do [[ $(findmnt -no FSTYPE "$p" 2>/dev/null) == vfat ]] && { echo "$p"; return; }; done; return 1; }
+esp() { local p; for p in /boot /efi /boot/efi; do [[ $(findmnt -fno FSTYPE "$p" 2>/dev/null) == vfat ]] && { echo "$p"; return; }; done; return 1; }
 
 to_sign() {   # boot files that must carry our signature
     local e f; e=$(esp) || return 0
@@ -89,7 +89,7 @@ keys_in() {   # <root> → path of an sbctl key folder
 cmd_find_keys() {
     k_need_root
     local fs type root src dev here found=0 osname
-    here=$(findmnt -no SOURCE /); here=${here%%[*}
+    here=$(findmnt -fno SOURCE /); here=${here%%[*}
     while read -r dev type fs; do
         [[ $type == part || $type == crypt || $type == lvm ]] || continue
         [[ $dev == "$here" ]] && continue

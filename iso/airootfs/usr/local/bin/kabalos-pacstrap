@@ -42,6 +42,11 @@ base=(
 log "installing base system..."
 pacstrap -C "$conf" "$ROOT" "${base[@]}"
 
+# The installer creates /root and /var/tmp as Btrfs mount points before the
+# system exists, with the wrong permissions; pacman only warns about it
+chmod 0750 "$ROOT/root"
+chmod 1777 "$ROOT/var/tmp"
+
 # 4. Configuration
 install -Dm644 "$conf" "$ROOT/etc/pacman.conf"
 install -Dm644 /etc/pacman.d/mirrorlist "$ROOT/etc/pacman.d/mirrorlist"

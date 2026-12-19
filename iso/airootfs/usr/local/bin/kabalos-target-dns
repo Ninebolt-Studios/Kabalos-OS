@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# kabalos-target-dns ROOT
+# Runs right after the installer's networkcfg step, outside the new system.
+# networkcfg copies the live system's /etc/resolv.conf as it is: a link to
+# ../run/systemd/resolve/stub-resolv.conf. Inside the installer's chroot /run is
+# an empty tmpfs, so that link points nowhere and every download in the later
+# steps (boot loader, anti-cheat, drivers) fails with "Could not resolve host".
+# This puts working name servers where the link points. That spot is inside the
+# chroot's own /run, which is thrown away at the end, so the new system keeps the
+# link and uses systemd-resolved when it starts. Never fails the install.
+set -uo pipefail
+ROOT=${1:-}
+log() { echo "[kabalos-target-dns] $*"; }
+[[ -n $ROOT && -d $ROOT/etc ]] || { log "usage: kabalos-target-dns ROOT"; exit 0; }
+ROOT=$(realpath "$ROOT")
+
+servers() {
+    local f
+    for f in /run/systemd/resolve/resolv.conf /run/NetworkManager/resolv.conf /etc/resolv.conf; do
+        if [[ -r $f ]] && grep -q '^nameserver' "$f"; then grep '^nameserver' "$f"; return; fi
+    done
+    printf 'nameserver 1.1.1.1\nnameserver 9.9.9.9\n'
+}
+
+conf=$ROOT/etc/resolv.conf
+if [[ -L $conf ]]; then
+    link=$(readlink "$conf")
+    case $link in
+        /*) dest=$ROOT$link ;;
+        *)  dest=$ROOT/etc/$link ;;
+    esac
+    dest=$(realpath -m "$dest")
+    if [[ $dest != "$ROOT"/* ]]; then
+        log "resolv.conf points outside the new system ($link); using a plain file"
+        rm -f "$conf"; servers > "$conf"
+    elif ! grep -qs '^nameserver' "$dest"; then
+        mkdir -p "$(dirname "$dest")" && servers > "$dest" \
+            || { log "could not write $dest; using a plain file"; rm -f "$conf"; servers > "$conf"; }
+    fi
+elif ! grep -qs '^nameserver' "$conf"; then
+    rm -f "$conf"; servers > "$conf"
+fi
+log "name servers for the rest of the install: $(grep -h '^nameserver' "$conf" 2>/dev/null | awk '{print $2}' | paste -sd' ')"
+exit 0

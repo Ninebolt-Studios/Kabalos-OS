@@ -77,9 +77,6 @@ if [[ -d /usr/share/sddm/themes/breeze ]]; then
         > /usr/share/sddm/themes/breeze/theme.conf.user
 fi
 command -v glib-compile-schemas >/dev/null && glib-compile-schemas /usr/share/glib-2.0/schemas 2>/dev/null
-# from now on every update is snapshotted first; the first snapshot is the fresh system
-mkdir -p /etc/kabalos && touch /etc/kabalos/installed
-/usr/local/bin/kabalos-snapshot create --auto "Fresh install" >/dev/null 2>&1 || true
 install -m644 /etc/kabalos/os-release /etc/os-release
 # fastfetch with the Kabalos logo when a terminal opens (bash)
 grep -q '/etc/kabalos/bashrc' /etc/bash.bashrc 2>/dev/null \
@@ -89,4 +86,18 @@ if (( rebuild_initramfs )); then mkinitcpio -P; fi
 
 # make sure the machine can boot even if no boot loader was chosen
 /usr/local/bin/kabalos-bootloader ensure
+
+# Internet name lookups: NetworkManager hands DNS to systemd-resolved. A DNS
+# choice in the installer sets this up already; "Automatic" didn't, which left
+# the new system with no working lookups. This is the last step because the
+# link only works once the new system is running.
+[[ -f /etc/tmpfiles.d/kabalos-resolv.conf ]] || /usr/local/bin/kabalos-dns set auto --installer \
+    || log "warning: DNS setup needs a look: kabalos-dns"
+systemctl enable systemd-resolved.service 2>/dev/null || true
+ln -sfn ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+
+# from now on every update is snapshotted first; the first snapshot is the
+# finished fresh system, so it is taken last
+mkdir -p /etc/kabalos && touch /etc/kabalos/installed
+/usr/local/bin/kabalos-snapshot create --auto "Fresh install" >/dev/null 2>&1 || true
 exit 0

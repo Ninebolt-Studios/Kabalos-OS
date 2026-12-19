@@ -31,10 +31,10 @@ log()  { echo "[kabalos-snapshot] $*"; }
 die()  { echo "[kabalos-snapshot] error: $*" >&2; exit 1; }
 need_root() { (( EUID == 0 )) || die "run with sudo"; }
 
-root_dev()   { local s; s=$(findmnt -no SOURCE /); echo "${s%%[*}"; }
-root_fsroot(){ findmnt -no FSROOT /; }
-is_btrfs()   { [[ $(findmnt -no FSTYPE /) == btrfs ]]; }
-boot_separate() { mountpoint -q /boot && [[ $(findmnt -no FSTYPE /boot) != btrfs ]]; }
+root_dev()   { local s; s=$(findmnt -fno SOURCE /); echo "${s%%[*}"; }
+root_fsroot(){ findmnt -fno FSROOT /; }
+is_btrfs()   { [[ $(findmnt -fno FSTYPE /) == btrfs ]]; }
+boot_separate() { mountpoint -q /boot && [[ $(findmnt -fno FSTYPE /boot) != btrfs ]]; }
 
 # the subvolume the system normally runs from (from fstab, so it is right even
 # while booted into a snapshot)

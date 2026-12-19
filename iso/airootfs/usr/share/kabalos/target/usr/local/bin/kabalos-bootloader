@@ -16,14 +16,14 @@ uefi() { [[ -d /sys/firmware/efi ]]; }
 
 esp_path() {
     for p in /boot /efi /boot/efi; do
-        [[ $(findmnt -no FSTYPE "$p" 2>/dev/null) == vfat ]] && { echo "$p"; return; }
+        [[ $(findmnt -fno FSTYPE "$p" 2>/dev/null) == vfat ]] && { echo "$p"; return; }
     done
     return 1
 }
 
 crypt_opt() {   # cryptdevice= for an encrypted root, or nothing
     local src name dev luks
-    src=$(findmnt -no SOURCE /); src=${src%%[*}
+    src=$(findmnt -fno SOURCE /); src=${src%%[*}
     [[ $src == /dev/mapper/* ]] || return 0
     name=${src#/dev/mapper/}
     dev=$(cryptsetup status "$name" | awk '/device:/{print $2}')
@@ -38,11 +38,11 @@ if pacman -Q plymouth &>/dev/null; then COMMON_OPTS+=" splash"; fi
 
 kernel_cmdline() {
     local opts fsroot
-    opts="$(crypt_opt) root=UUID=$(findmnt -no UUID /) rw"
-    fsroot=$(findmnt -no FSROOT /)
+    opts="$(crypt_opt) root=UUID=$(findmnt -fno UUID /) rw"
+    fsroot=$(findmnt -fno FSROOT /)
     # while running from a snapshot (undo), entries must still point at the system
     [[ $fsroot == /@snapshots/* ]] && fsroot=/@
-    if [[ $(findmnt -no FSTYPE /) == btrfs && $fsroot != / ]]; then opts+=" rootflags=subvol=${fsroot#/}"; fi
+    if [[ $(findmnt -fno FSTYPE /) == btrfs && $fsroot != / ]]; then opts+=" rootflags=subvol=${fsroot#/}"; fi
     echo "${opts# } $COMMON_OPTS"
 }
 
@@ -76,7 +76,7 @@ fallback_efi() {   # firmware fallback path, only if nothing else owns it
 
 efi_entry() {   # label loader-path-on-esp
     local esp src
-    esp=$(esp_path); src=$(findmnt -no SOURCE "$esp")
+    esp=$(esp_path); src=$(findmnt -fno SOURCE "$esp")
     efibootmgr --create --disk "$(disk_of "$src")" --part "$(part_of "$src")" \
         --label "$1" --loader "$2" >/dev/null || log "warning: could not add UEFI boot entry"
 }
@@ -86,7 +86,7 @@ need() { pacman -S --needed --noconfirm "$@"; }
 # ---------------- "Undo last update" entry (see kabalos-snapshot) ----------------
 undo_load() {   # sets UNDO_ID UNDO_DATE UNDO_KERNEL; false if there is nothing to undo
     UNDO_ID='' UNDO_DATE='' UNDO_KERNEL=''
-    [[ -r $UNDO/info && $(findmnt -no FSTYPE /) == btrfs ]] || return 1
+    [[ -r $UNDO/info && $(findmnt -fno FSTYPE /) == btrfs ]] || return 1
     UNDO_ID=$(sed -n 's/^id=//p' "$UNDO/info")
     UNDO_DATE=$(sed -n 's/^date=//p' "$UNDO/info")
     UNDO_KERNEL=$(sed -n 's/^kernel=//p' "$UNDO/info")
@@ -138,7 +138,7 @@ grub_undo_entry() {   # printed into grub.cfg by /etc/grub.d/42_kabalos-undo
     else   # /boot is inside the Btrfs system, so the snapshot has its own kernel
         kp="/@snapshots/$UNDO_ID/snapshot/boot/vmlinuz-$UNDO_KERNEL"
         ip="/@snapshots/$UNDO_ID/snapshot/boot/initramfs-$UNDO_KERNEL.img"
-        uuid=$(findmnt -no UUID /)
+        uuid=$(findmnt -fno UUID /)
     fi
     printf "menuentry '%s' --class kabalos --class gnu-linux {\n" "$(undo_title)"
     printf '    insmod part_gpt\n    insmod fat\n    insmod btrfs\n'
@@ -168,10 +168,14 @@ grub_install() {
     if uefi; then
         need efibootmgr
         local esp; esp=$(esp_path)
-        grub-install --target=x86_64-efi --efi-directory="$esp" --bootloader-id=Kabalos --recheck
+        # some firmware refuses new boot entries: then install without one, the PC
+        # still finds GRUB through the fallback path below
+        grub-install --target=x86_64-efi --efi-directory="$esp" --bootloader-id=Kabalos --recheck \
+            || { log "could not save a UEFI boot entry; installing GRUB without one";
+                 grub-install --target=x86_64-efi --efi-directory="$esp" --bootloader-id=Kabalos --recheck --no-nvram; }
         fallback_efi "$esp" "$esp/EFI/Kabalos/grubx64.efi"
     else
-        local src; src=$(findmnt -no SOURCE /); src=${src%%[*}
+        local src; src=$(findmnt -fno SOURCE /); src=${src%%[*}
         [[ $src == /dev/mapper/* ]] && src=$(cryptsetup status "${src#/dev/mapper/}" | awk '/device:/{print $2}')
         grub-install --target=i386-pc --recheck "$(disk_of "$src")"
     fi
@@ -307,13 +311,33 @@ refind_entries() {
             echo "}"
         fi
     } > "$dir/kabalos.conf"
+    refind_fallback_sync
 }
 
 refind_install() {
     uefi || { log "rEFInd needs UEFI; using GRUB instead"; grub_install; echo grub > "$STATE"; return; }
     need refind efibootmgr
-    refind-install
+    local ok=1
+    refind-install || ok=0
+    # refind-install runs "mount /boot" even when the ESP is already mounted there,
+    # which stacks a second copy of it on /boot: take that one off again
+    while (( $(findmnt -no TARGET --mountpoint /boot 2>/dev/null | wc -l) > 1 )); do umount /boot || break; done
+    if (( ! ok )); then
+        [[ -f /boot/EFI/refind/refind_x64.efi ]] || { log "rEFInd could not be installed"; return 1; }
+        # usually only the UEFI boot entry failed: start rEFInd from the fallback path too
+        log "rEFInd is installed but its UEFI boot entry may be missing; adding the fallback path"
+        if [[ ! -e /boot/EFI/BOOT/BOOTX64.EFI ]]; then
+            mkdir -p /boot/EFI/BOOT && touch /boot/EFI/BOOT/.kabalos-refind
+        fi
+    fi
     refind_entries
+}
+
+refind_fallback_sync() {   # keep the fallback copy (see refind_install) the same as EFI/refind
+    local dir=/boot/EFI/refind fb=/boot/EFI/BOOT
+    [[ -f $fb/.kabalos-refind && -f $dir/refind_x64.efi ]] || return 0
+    cp -rf "$dir"/. "$fb"/
+    mv -f "$fb/refind_x64.efi" "$fb/BOOTX64.EFI"
 }
 
 case ${1:-} in
