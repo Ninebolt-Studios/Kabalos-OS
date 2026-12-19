@@ -1,5 +1,7 @@
 [Unit]
 Description=Kabalos OS battery saver (power profile for charger or battery)
+# power-profiles-daemon starts after multi-user.target, so this hangs off
+# graphical.target as well; under multi-user.target it made an ordering loop
 After=power-profiles-daemon.service
 Wants=power-profiles-daemon.service
 
@@ -8,4 +10,4 @@ Type=oneshot
 ExecStart=/usr/local/bin/kabalos-power auto
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=graphical.target

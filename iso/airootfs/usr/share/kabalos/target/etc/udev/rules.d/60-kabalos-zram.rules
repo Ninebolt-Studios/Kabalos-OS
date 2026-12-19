@@ -1,2 +1,2 @@
-# zram is RAM: disable read-ahead and use no scheduler
-ACTION=="change", KERNEL=="zram[0-9]*", ATTR{queue/read_ahead_kb}="0", ATTR{queue/scheduler}="none"
+# zram is RAM: no read-ahead (zram has no I/O scheduler to set)
+ACTION=="change", KERNEL=="zram[0-9]*", ATTR{queue/read_ahead_kb}="0"
